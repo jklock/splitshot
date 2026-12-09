@@ -192,6 +192,12 @@ DIRECT_PROJECT_JSON_ASSERTION_TESTS_BY_ROUTE: dict[str, tuple[str, ...]] = {
     "/api/project/intro-outro/overlay": (
         "test_browser_autosave_persists_overlay_merge_export_and_media_routes_to_project_json",
     ),
+    "/api/media/folder/correct": (
+        "test_browser_batch_assignment_routes_persist_to_project_json",
+    ),
+    "/api/media/folder/reidentify": (
+        "test_browser_batch_assignment_routes_persist_to_project_json",
+    ),
 }
 
 PROJECT_LIFECYCLE_POST_ROUTES = {
@@ -218,6 +224,10 @@ NON_PROJECT_JSON_POST_ROUTES = {
     "/api/project/output/reveal",
     "/api/project/queue/settings",
     "/api/project/select-stage",
+    "/api/media/folder/import",
+    "/api/media/folder/preview",
+    "/api/media/folder/status",
+    "/api/media/folder/cancel",
     "/api/project/stage/create",
     "/api/project/stage/delete",
     "/api/project/stage/update",
@@ -2078,6 +2088,35 @@ def test_browser_post_route_manifest_is_classified_and_disk_asserted() -> None:
             assert "_read_project_json(" in test_source, (
                 f"{test_name} does not assert project.json writes"
             )
+
+
+def test_browser_batch_assignment_routes_persist_to_project_json(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    project_path = tmp_path / "batch-routes.ssproj"
+    controller = ProjectController()
+    controller.save_project(str(project_path))
+    server = BrowserControlServer(controller=controller, port=0)
+    server.start_background(open_browser=False)
+
+    def persist_route(*_args: object, **_kwargs: object) -> None:
+        controller.project.batch_import_result = {"rows": [{"stage_id": "stage-1"}]}
+        controller.project.touch()
+
+    monkeypatch.setattr(controller, "correct_batch_assignment", persist_route)
+    monkeypatch.setattr(controller, "reidentify_batch_stage", persist_route)
+    try:
+        _post_json(
+            f"{server.url}api/media/folder/correct",
+            {"stage_id": "stage-1", "stage_number": 1},
+        )
+        assert _read_project_json(project_path)["batch_import_result"]["rows"]
+
+        _post_json(f"{server.url}api/media/folder/reidentify", {"stage_id": "stage-1"})
+        assert _read_project_json(project_path)["batch_import_result"]["rows"]
+    finally:
+        server.shutdown()
 
 
 def test_browser_autosave_persists_analysis_scoring_timing_and_ui_changes_to_project_json(
