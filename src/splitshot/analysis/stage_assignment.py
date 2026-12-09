@@ -70,7 +70,17 @@ def assign_stages(
     videos = sorted(evidence_by_video, key=lambda item: item.source_path.casefold())
     official = sorted(candidates, key=lambda item: (item.stage_number, item.stage_name))
     rankings = [rank_candidates(item, official) for item in videos]
-    costs = [[ranking.cost for ranking in row] for row in rankings]
+    # Rankings are ordered by preference, while the solver indexes this matrix
+    # by official-candidate order. Build the matrix explicitly so a video whose
+    # best-ranked candidate is not the first official stage still receives the
+    # correct global cost.
+    costs = [
+        [
+            next(ranking.cost for ranking in row if ranking.stage_number == candidate.stage_number)
+            for candidate in official
+        ]
+        for row in rankings
+    ]
     video_count, candidate_count = len(videos), len(official)
 
     @lru_cache(maxsize=None)

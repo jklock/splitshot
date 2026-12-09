@@ -1270,6 +1270,7 @@ class BrowserControlServer:
                     "/api/project/stage/import-primary": self._import_stage_primary,
                     "/api/media/folder/import": self._import_stage_folder,
                     "/api/media/folder/correct": self._correct_batch_assignment,
+                    "/api/media/folder/reidentify": self._reidentify_batch_stage,
                     "/api/project/stage/import-added": self._import_stage_added,
                     "/api/project/stage/set-primary": self._set_stage_primary,
                     "/api/project/stage/clear-primary": self._clear_stage_primary,
@@ -2611,6 +2612,12 @@ class BrowserControlServer:
                     int(payload["stage_number"]),
                     reset_override=bool(payload.get("reset_override", False)),
                 )
+
+            def _reidentify_batch_stage(self, payload: dict[str, Any]) -> None:
+                stage_id = str(payload.get("stage_id") or "")
+                if not stage_id:
+                    raise ValueError("stage_id is required")
+                controller.reidentify_batch_stage(stage_id)
 
             def _import_stage_added(self, payload: dict[str, Any]) -> None:
                 stage_id = str(payload.get("stage_id") or "")

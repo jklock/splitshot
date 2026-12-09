@@ -2,8 +2,22 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from splitshot.browser import server as browser_server_module
-from splitshot.domain.models import Project, project_from_dict, project_to_dict
+from splitshot.domain.models import (
+    ImportedStageScore,
+    Project,
+    ShotEvent,
+    StageAssignment,
+    TimingEvidence,
+    VideoAsset,
+    project_from_dict,
+    project_to_dict,
+)
+from splitshot.scoring.practiscore import PractiScoreStageImport
+from splitshot.ui import controller as controller_module
+from splitshot.ui.controller import ProjectController
 
 
 def test_enumerate_media_folder_filters_direct_children_and_sorts_normalized_names(tmp_path: Path) -> None:
@@ -60,3 +74,67 @@ def test_media_pane_renders_editable_batch_results() -> None:
     assert "Missing Videos" in source
     assert "Repeated Assignments" in source
     assert "/api/media/folder/correct" in source
+    assert "/api/media/folder/reidentify" in source
+
+
+def test_reidentify_batch_stage_reruns_shotml_and_refreshes_automatic_assignment(monkeypatch) -> None:
+    controller = ProjectController()
+    controller.project.scoring.match_type = "uspsa"
+    controller.project.scoring.competitor_name = "Ada"
+    controller._practiscore_source_path = Path("scores.csv")
+    first = controller.create_stage("First")
+    first.primary_media = VideoAsset(path="first.mp4")
+    first.analysis.beep_time_ms_primary = 0
+    first.analysis.shots = [ShotEvent(time_ms=9_000)]
+    first.assignment = StageAssignment(stage_number=1, stage_name="One", official_seconds=9.0)
+    controller._sync_active_stage_to_project()
+    second = controller.create_stage("Second")
+    second.primary_media = VideoAsset(path="second.mp4")
+    second.analysis.beep_time_ms_primary = 0
+    second.analysis.shots = [ShotEvent(time_ms=9_000)]
+    second.assignment = StageAssignment(stage_number=2, stage_name="Two", official_seconds=12.0)
+    controller._sync_active_stage_to_project()
+    controller.project.batch_import_result = {"stage_ids": [first.id, second.id]}
+
+    def fake_analysis() -> None:
+        assert controller.project.active_stage_id == first.id
+        controller.project.analysis.beep_time_ms_primary = 0
+        controller.project.analysis.shots = [ShotEvent(time_ms=12_000)]
+
+    def stage_import(number: int, name: str, seconds: float) -> PractiScoreStageImport:
+        return PractiScoreStageImport(
+            ruleset="uspsa",
+            manual_penalties=0.0,
+            penalty_counts={},
+            imported_stage=ImportedStageScore(
+                match_type="uspsa",
+                competitor_name="Ada",
+                stage_number=number,
+                stage_name=name,
+                raw_seconds=seconds,
+            ),
+        )
+
+    monkeypatch.setattr(controller, "analyze_primary", fake_analysis)
+    monkeypatch.setattr(controller, "_refresh_practiscore_comparison_for_active_stage", lambda: None)
+    monkeypatch.setattr(
+        controller_module,
+        "import_practiscore_competitor_stages",
+        lambda *_args, **_kwargs: [stage_import(1, "One", 9.0), stage_import(2, "Two", 12.0)],
+    )
+
+    controller.reidentify_batch_stage(first.id)
+
+    assert first.assignment is not None
+    assert first.assignment.stage_number == 2
+    assert first.assignment.observed_ms == 12_000
+    assert controller.project.batch_import_result["rows"]
+
+
+def test_reidentify_batch_stage_preserves_manual_override() -> None:
+    controller = ProjectController()
+    stage = controller.create_stage("Manual")
+    stage.assignment = StageAssignment(override_flag=True)
+
+    with pytest.raises(ValueError, match="Reset the manual assignment"):
+        controller.reidentify_batch_stage(stage.id)

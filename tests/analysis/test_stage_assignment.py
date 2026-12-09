@@ -18,6 +18,18 @@ def test_assignment_is_global_and_deterministic_for_reordered_paths() -> None:
     assert result.missing_stage_numbers == []
 
 
+def test_assignment_uses_official_stage_columns_not_rank_positions() -> None:
+    result = assign_stages(
+        [TimingEvidence("first.mp4", 12_000), TimingEvidence("second.mp4", 9_000)],
+        [_candidate(1, 9.0), _candidate(2, 12.0)],
+    )
+
+    assert [(item.timing_evidence.source_path, item.stage_number) for item in result.assignments] == [
+        ("first.mp4", 2),
+        ("second.mp4", 1),
+    ]
+
+
 def test_assignment_records_missing_and_repeated_stages() -> None:
     result = assign_stages(
         [TimingEvidence("a.mp4", 10_000), TimingEvidence("b.mp4", 10_100), TimingEvidence("c.mp4", 20_000)],

@@ -404,7 +404,7 @@ export function createMediaPane({
     const addedExpanded = sectionExpanded("added");
     const result = batchResult();
     const rows = Array.isArray(result.rows) ? result.rows : [];
-    const rowMarkup = rows.map((row) => `<tr><td>${htmlEscape(row.source_filename)}</td><td>${htmlEscape(row.stage_number)}</td><td>${htmlEscape(row.stage_name)}</td><td>${htmlEscape(row.confidence ?? "")}</td><td><button class="btn-sm media-batch-correct-btn" data-stage-id="${htmlEscape(row.stage_id)}">Correct</button>${row.override_flag ? ' <button class="btn-sm media-batch-reset-btn" data-stage-id="' + htmlEscape(row.stage_id) + '">Re-identify</button>' : ""}</td></tr>`).join("");
+    const rowMarkup = rows.map((row) => `<tr><td>${htmlEscape(row.source_filename)}</td><td>${htmlEscape(row.stage_number)}</td><td>${htmlEscape(row.stage_name)}</td><td>${htmlEscape(row.confidence ?? "")}</td><td><button class="btn-sm media-batch-correct-btn" data-stage-id="${htmlEscape(row.stage_id)}">Correct</button>${row.override_flag ? ' <button class="btn-sm media-batch-reset-btn" data-stage-id="' + htmlEscape(row.stage_id) + '">Reset Override</button>' : ' <button class="btn-sm media-batch-reidentify-btn" data-stage-id="' + htmlEscape(row.stage_id) + '">Re-identify</button>'}</td></tr>`).join("");
     return `
       <section class="settings-section media-pane-section">
         <div class="section-header media-section-header">
@@ -466,6 +466,11 @@ export function createMediaPane({
       }
       if (target.closest(".media-import-folder-btn")) {
         void previewStageFolder();
+        return;
+      }
+      const reidentify = target.closest(".media-batch-reidentify-btn");
+      if (reidentify instanceof HTMLElement) {
+        void callApi("/api/media/folder/reidentify", { stage_id: reidentify.dataset.stageId });
         return;
       }
       const correct = target.closest(".media-batch-correct-btn, .media-batch-reset-btn");
