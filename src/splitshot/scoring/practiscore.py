@@ -448,6 +448,37 @@ def import_practiscore_stage(
     )
 
 
+def import_practiscore_competitor_stages(
+    path: str | Path,
+    match_type: str,
+    competitor_name: str,
+    competitor_place: int | None = None,
+    source_name: str | None = None,
+) -> list[PractiScoreStageImport]:
+    """Return every official stage result for one competitor in stable stage order."""
+    options = describe_practiscore_file(path, source_name=source_name)
+    normalized = normalize_match_type(match_type)
+    if options.match_type != normalized:
+        raise ValueError("PractiScore match type does not match the selected source.")
+    imports: list[PractiScoreStageImport] = []
+    for stage_number in options.stage_numbers:
+        try:
+            imports.append(
+                import_practiscore_stage(
+                    path,
+                    match_type=normalized,
+                    stage_number=stage_number,
+                    competitor_name=competitor_name,
+                    competitor_place=competitor_place,
+                    source_name=source_name,
+                )
+            )
+        except ValueError as error:
+            if "No stage" not in str(error):
+                raise
+    return imports
+
+
 def _import_idpa(
     path: Path,
     source_name: str,

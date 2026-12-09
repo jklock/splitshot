@@ -698,6 +698,62 @@ class ImportedStageScore:
 
 
 @dataclass(slots=True)
+class StageCandidate:
+    """Official result available to the batch stage-assignment service."""
+
+    stage_number: int
+    stage_name: str
+    official_seconds: float
+    timing_source: str
+    imported_stage: ImportedStageScore | None = None
+
+
+@dataclass(slots=True)
+class TimingEvidence:
+    source_path: str
+    observed_ms: int
+    detector_quality: float = 1.0
+    final_shot_anchor_delta_ms: int | None = None
+    retry_count: int = 0
+    retry_summaries: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class StageMatchRanking:
+    stage_number: int
+    stage_name: str
+    official_seconds: float
+    cost: float
+    timing_delta_seconds: float
+    quality_penalty: float = 0.0
+    anchor_penalty: float = 0.0
+    retry_penalty: float = 0.0
+
+
+@dataclass(slots=True)
+class StageAssignment:
+    source_version: str = "shotml-stage-assignment-v1"
+    observed_ms: int = 0
+    official_seconds: float = 0.0
+    stage_number: int | None = None
+    stage_name: str = ""
+    absolute_delta_seconds: float = 0.0
+    confidence: float = 0.0
+    rankings: list[StageMatchRanking] = field(default_factory=list)
+    runner_up_stage_number: int | None = None
+    timing_evidence: TimingEvidence | None = None
+    assignment_reason: str = "automatic"
+    override_flag: bool = False
+
+
+@dataclass(slots=True)
+class StageMatchSummary:
+    assignments: list[StageAssignment] = field(default_factory=list)
+    missing_stage_numbers: list[int] = field(default_factory=list)
+    repeated_stage_numbers: list[int] = field(default_factory=list)
+
+
+@dataclass(slots=True)
 class ScoringState:
     enabled: bool = True
     ruleset: str = "uspsa_minor"
@@ -1011,6 +1067,7 @@ class ProjectStage:
     added_media: list[MergeSource] = field(default_factory=list)
     analysis: AnalysisState = field(default_factory=AnalysisState)
     scoring: ScoringState = field(default_factory=ScoringState)
+    assignment: StageAssignment | None = None
     overlay: OverlaySettings = field(default_factory=OverlaySettings)
     popups: list[PopupBubble] = field(default_factory=list)
     popup_template: PopupTemplate = field(default_factory=PopupTemplate)
@@ -1159,6 +1216,7 @@ def stage_to_dict(stage: ProjectStage) -> dict[str, Any]:
         "added_media": _serialize(stage.added_media),
         "analysis": _serialize(stage.analysis),
         "scoring": _serialize(stage.scoring),
+        "assignment": _serialize(stage.assignment),
         "overlay": _serialize(stage.overlay),
         "popups": _serialize(stage.popups),
         "popup_template": _serialize(stage.popup_template),
@@ -1205,6 +1263,7 @@ def _stage_from_dict(data: dict[str, Any]) -> ProjectStage:
         scoring=_scoring_from_dict(data.get("scoring"))
         if isinstance(data.get("scoring"), dict)
         else ScoringState(),
+        assignment=_stage_assignment_from_dict(data.get("assignment")),
         overlay=_overlay_from_dict(data.get("overlay"))
         if isinstance(data.get("overlay"), dict)
         else OverlaySettings(),
@@ -1982,6 +2041,57 @@ def _score_mark_from_dict(data: dict[str, Any] | None) -> ScoreMark:
         penalty_counts={
             str(key): float(value) for key, value in data.get("penalty_counts", {}).items()
         },
+    )
+
+
+def _stage_assignment_from_dict(data: dict[str, Any] | None) -> StageAssignment | None:
+    if not isinstance(data, dict):
+        return None
+    evidence = data.get("timing_evidence")
+    parsed_evidence = None
+    if isinstance(evidence, dict):
+        parsed_evidence = TimingEvidence(
+            source_path=str(evidence.get("source_path", "")),
+            observed_ms=int(evidence.get("observed_ms", 0)),
+            detector_quality=float(evidence.get("detector_quality", 1.0)),
+            final_shot_anchor_delta_ms=(
+                None
+                if evidence.get("final_shot_anchor_delta_ms") in {None, ""}
+                else int(evidence["final_shot_anchor_delta_ms"])
+            ),
+            retry_count=int(evidence.get("retry_count", 0)),
+            retry_summaries=[item for item in evidence.get("retry_summaries", []) if isinstance(item, dict)],
+        )
+    rankings = [
+        StageMatchRanking(
+            stage_number=int(item["stage_number"]),
+            stage_name=str(item.get("stage_name", "")),
+            official_seconds=float(item.get("official_seconds", 0.0)),
+            cost=float(item.get("cost", 0.0)),
+            timing_delta_seconds=float(item.get("timing_delta_seconds", 0.0)),
+            quality_penalty=float(item.get("quality_penalty", 0.0)),
+            anchor_penalty=float(item.get("anchor_penalty", 0.0)),
+            retry_penalty=float(item.get("retry_penalty", 0.0)),
+        )
+        for item in data.get("rankings", [])
+        if isinstance(item, dict) and item.get("stage_number") not in {None, ""}
+    ]
+    return StageAssignment(
+        source_version=str(data.get("source_version", "shotml-stage-assignment-v1")),
+        observed_ms=int(data.get("observed_ms", 0)),
+        official_seconds=float(data.get("official_seconds", 0.0)),
+        stage_number=None if data.get("stage_number") in {None, ""} else int(data["stage_number"]),
+        stage_name=str(data.get("stage_name", "")),
+        absolute_delta_seconds=float(data.get("absolute_delta_seconds", 0.0)),
+        confidence=float(data.get("confidence", 0.0)),
+        rankings=rankings,
+        runner_up_stage_number=(
+            None if data.get("runner_up_stage_number") in {None, ""}
+            else int(data["runner_up_stage_number"])
+        ),
+        timing_evidence=parsed_evidence,
+        assignment_reason=str(data.get("assignment_reason", "automatic")),
+        override_flag=bool(data.get("override_flag", False)),
     )
 
 
