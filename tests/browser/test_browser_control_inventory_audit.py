@@ -15,9 +15,9 @@ EXPECTED_DYNAMIC_LITERAL_CONTROL_COUNTS = {
     "app.js": 39,
     "lib/shell-runtime.js": 5,
     "panes/intro-outro-pane.js": 24,
-    "panes/media-pane.js": 15,
+    "panes/media-pane.js": 19,
     "panes/queue-pane.js": 10,
-    "panes/review-pane.js": 22,
+    "panes/review-pane.js": 26,
     "panes/trim-sync-pane.js": 26,
 }
 
@@ -261,6 +261,7 @@ id:trim-global-undo
 id:resize-rail
 id:resize-sidebar
 id:resize-waveform
+id:review-add-condensed-summary-box
 id:review-add-imported-box
 id:review-add-stage-name-box
 id:review-add-text-box
