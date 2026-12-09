@@ -1,3 +1,5 @@
+import pytest
+
 from splitshot.analysis.stage_assignment import assign_stages, rank_candidates
 from splitshot.domain.models import StageCandidate, TimingEvidence
 
@@ -35,4 +37,4 @@ def test_rankings_explain_detector_and_retry_penalties() -> None:
     assert ranking.quality_penalty == 0.5
     assert ranking.anchor_penalty == 0.2
     assert ranking.retry_penalty == 0.1
-    assert ranking.cost == 0.8
+    assert ranking.cost == pytest.approx(0.8)
