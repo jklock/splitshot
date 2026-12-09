@@ -30,6 +30,7 @@ Review is WYSIWYG: Queue renders the same enabled badges, Summary metrics, custo
 | `Show scoring summary` | Shows or hides the final result badge. |
 | `Add Custom Box` | Adds a manually typed text box. |
 | `Add Summary Box` | Adds a PractiScore-backed summary box. |
+| `Add Condensed Summary` | Adds a fixed score card with Stage Name, Stage Time, Points Down, Penalties, and Final Time. Its table lines, color, and width are configurable. |
 | `Add Stage Name` | Adds a dynamic top-middle box formatted as `Stage N - Name`. It updates when the stage label or imported metadata changes and resolves separately for Queue/export. |
 | Box enable checkbox | Turns one text box on or off. |
 | `Duplicate` | Copies the box and its styling. |
@@ -47,6 +48,8 @@ Review is WYSIWYG: Queue renders the same enabled badges, Summary metrics, custo
 ## Summary
 
 When PractiScore results are imported, each Summary box exposes its own metric checklist and preview.
+
+The Condensed Summary uses the active stage's own official result at preview and export time. It keeps ordinary text-box placement and styling, and hiding table lines leaves the card's text visible.
 
 Available metrics render in this fixed order:
 
