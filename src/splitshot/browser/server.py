@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import webbrowser
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -52,6 +53,9 @@ EXPECTED_DISCONNECT_ERRORS = (BrokenPipeError, ConnectionAbortedError, Connectio
 EXPECTED_DISCONNECT_ERRNOS = {errno.EPIPE, errno.ECONNABORTED, errno.ECONNRESET, errno.ENOBUFS}
 PathChooser = Callable[..., str | None]
 COMMON_VIDEO_FILE_PATTERNS = "*.mp4 *.m4v *.mov *.avi *.wmv *.webm *.mkv *.mpg *.mpeg *.mts *.m2ts"
+SUPPORTED_BATCH_VIDEO_SUFFIXES = {
+    ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".webm", ".mkv", ".mpg", ".mpeg", ".mts", ".m2ts"
+}
 COMMON_IMAGE_FILE_PATTERNS = "*.png *.jpg *.jpeg *.gif *.webp *.bmp *.tif *.tiff"
 COMMON_EXPORT_FILE_PATTERNS = "*.mp4 *.m4v *.mov *.mkv"
 _PCM_BROWSER_PROXY_FORMATS = {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"}
@@ -385,9 +389,9 @@ def choose_local_path(
                     ]
                 ),
             )
-        if kind in {"project", "project_save", "project_open", "project_folder"}:
+        if kind in {"project", "project_save", "project_open", "project_folder", "media_folder"}:
             return filedialog.askdirectory(
-                title="Choose SplitShot project folder",
+                title=("Choose video folder" if kind == "media_folder" else "Choose SplitShot project folder"),
                 initialdir=initial_dir,
                 mustexist=True,
             )
@@ -453,12 +457,12 @@ def choose_local_path_macos(
         if "User canceled" in result.stderr:
             return None
         raise RuntimeError(result.stderr.strip() or "Native file browser failed.")
-    if kind in {"project", "project_save", "project_open", "project_folder"}:
+    if kind in {"project", "project_save", "project_open", "project_folder", "media_folder"}:
         script = "\n".join(
             [
                 (
                     "set chosenFolder to choose folder with prompt "
-                    f"{_applescript_string('Choose SplitShot project folder')} "
+                    f"{_applescript_string('Choose video folder' if kind == 'media_folder' else 'Choose SplitShot project folder')} "
                     f"default location POSIX file {_applescript_string(str(default_dir))}"
                 ),
                 "POSIX path of chosenFolder",
@@ -499,6 +503,24 @@ def choose_local_path_macos(
 
 def _applescript_string(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def enumerate_media_folder(path: str | Path) -> list[str]:
+    """Return supported direct-child videos in deterministic display-name order."""
+    folder = Path(path).expanduser()
+    if not folder.is_dir():
+        raise ValueError("Media folder does not exist")
+    return [
+        str(candidate.resolve())
+        for candidate in sorted(
+            (
+                child
+                for child in folder.iterdir()
+                if child.is_file() and child.suffix.casefold() in SUPPORTED_BATCH_VIDEO_SUFFIXES
+            ),
+            key=lambda child: (unicodedata.normalize("NFKC", child.name).casefold(), child.name),
+        )
+    ]
 
 
 def display_name_for_path(path: str, fallback: str) -> str:
@@ -1119,6 +1141,9 @@ class BrowserControlServer:
                 if self.path == "/api/project/probe":
                     self._probe_project()
                     return
+                if self.path == "/api/media/folder/preview":
+                    self._preview_media_folder()
+                    return
                 primary_media_prewarm_routes = {
                     "/api/project/open",
                     "/api/project/select-stage",
@@ -1363,6 +1388,23 @@ class BrowserControlServer:
                     )
                 except Exception as exc:  # noqa: BLE001
                     activity.log("api.project.probe.error", error=str(exc))
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
+            def _preview_media_folder(self) -> None:
+                try:
+                    payload = self._read_json()
+                    folder = str(payload.get("path") or "").strip()
+                    if not folder:
+                        raise ValueError("Media folder path is required")
+                    paths = enumerate_media_folder(folder)
+                    self._send_json(
+                        {
+                            "folder": str(Path(folder).expanduser().resolve()),
+                            "files": paths,
+                            "count": len(paths),
+                        }
+                    )
+                except Exception as exc:  # noqa: BLE001
                     self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
             def _poll_activity(self, query_string: str) -> None:

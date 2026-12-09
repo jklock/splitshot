@@ -278,6 +278,24 @@ export function createMediaPane({
     });
   }
 
+  async function previewStageFolder() {
+    if (!hasOpenProject()) {
+      setStatus("Open a project before importing a stage folder.");
+      return null;
+    }
+    return runMediaMutation(async () => {
+      activity("media.folder-import.preview");
+      const folder = await pickPath("media_folder", null, null, mediaPickerDefaultRoot());
+      if (!folder) return null;
+      const result = await callApi("/api/media/folder/preview", { path: folder });
+      if (result) {
+        const count = Number(result.count || 0);
+        setStatus(count ? `${count} video${count === 1 ? "" : "s"} ready for batch import.` : "No supported videos found in that folder.");
+      }
+      return result;
+    });
+  }
+
   async function openAddMoreForStage(stageId) {
     if (!stageId || !hasOpenProject()) return;
     return runMediaMutation(async () => {
@@ -374,6 +392,14 @@ export function createMediaPane({
     const primaryExpanded = sectionExpanded("primary");
     const addedExpanded = sectionExpanded("added");
     return `
+      <section class="settings-section media-pane-section">
+        <div class="section-header media-section-header">
+          <strong>Batch Import</strong>
+          <div class="section-header-actions">
+            <button class="btn-sm btn-primary media-import-folder-btn" type="button" ${hasOpenProject() && !mediaMutationPending ? "" : "disabled"}>Import Stage Folder</button>
+          </div>
+        </div>
+      </section>
       <section class="settings-section media-pane-section ${primaryExpanded ? "" : "collapsed"}">
         <div class="section-header media-section-header">
           <strong>Primary Media</strong>
@@ -421,6 +447,10 @@ export function createMediaPane({
       }
       if (target.closest(".media-add-stage-btn")) {
         createStage();
+        return;
+      }
+      if (target.closest(".media-import-folder-btn")) {
+        void previewStageFolder();
         return;
       }
       if (target.closest(".media-save-stage-btn")) {
