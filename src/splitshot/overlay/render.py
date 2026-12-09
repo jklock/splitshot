@@ -77,6 +77,33 @@ _FIRST_SCORE_TOKEN_GAP = "  "
 _ABOVE_FINAL_TEXT_BOX_QUADRANT = "above_final"
 
 
+def _condensed_summary_rows(project: Project) -> tuple[str, tuple[tuple[str, str], ...]]:
+    """Return the fixed, stage-local condensed-summary content."""
+    imported = project.scoring.imported_stage
+    stage_time = raw_time_ms(project)
+    stage_seconds = None if stage_time is None else max(0, stage_time) / 1000
+    points_down = ""
+    penalties = ""
+    final_time = ""
+    if imported is not None:
+        points = (imported.score_counts.get("Points Down") if imported.match_type == "idpa" else None)
+        if points is None:
+            points = imported.aggregate_points
+        points_down = _format_overlay_stat(points)
+        penalties = _format_overlay_stat(imported.shot_penalties)
+        final_value = imported.final_time
+        if final_value is None and imported.match_type != "idpa":
+            final_value = imported.hit_factor
+        if final_value is not None:
+            final_time = f"{float(final_value):.2f}"
+    return project_stage_name_overlay_text(project), (
+        ("Stage Time", "" if stage_seconds is None else f"{stage_seconds:.2f}"),
+        ("Points Down", points_down),
+        ("Penalties", penalties),
+        ("Final Time", final_time),
+    )
+
+
 def _ordered_unique_families(*families: str) -> list[str]:
     ordered: list[str] = []
     for family in families:
@@ -562,6 +589,9 @@ class OverlayRenderer:
             else overlay_text_boxes_for_render(project.overlay)
         )
         for text_box in text_boxes:
+            if text_box.source == "condensed_summary" and text_box.enabled:
+                self._paint_condensed_summary(painter, project, text_box, width, height)
+                continue
             text_value = self._text_box_text(
                 project,
                 position_ms,
@@ -686,6 +716,47 @@ class OverlayRenderer:
         self._paint_scores(painter, project, score_marks, width, height)
 
         painter.restore()
+
+    def _paint_condensed_summary(self, painter: QPainter, project: Project, text_box: object, width: int, height: int) -> None:
+        header, rows = _condensed_summary_rows(project)
+        font = _overlay_qfont(text_box.font_family, text_box.font_size, text_box.font_bold, text_box.font_italic)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        line_height = _badge_line_height(font, metrics)
+        padding_x, padding_y = _BADGE_PADDING_X_PX, _BADGE_PADDING_Y_PX
+        label_width = max(metrics.horizontalAdvance(label) for label, _value in rows)
+        value_width = max(metrics.horizontalAdvance(value or " ") for _label, value in rows)
+        auto_width = label_width + value_width + padding_x * 3
+        auto_height = line_height * (len(rows) + 1) + padding_y * 2
+        box_width = text_box.width or auto_width
+        box_height = text_box.height or auto_height
+        if text_box.quadrant == "custom":
+            x = (text_box.x if text_box.x is not None else .5) * width - box_width / 2
+            y = (text_box.y if text_box.y is not None else .5) * height - box_height / 2
+        else:
+            x, y = self._first_badge_position(width, height, box_width, box_height, max(0, int(project.overlay.margin)), text_box.quadrant)
+        rect = QRectF(max(0, min(x, width - box_width)), max(0, min(y, height - box_height)), box_width, box_height)
+        background = QColor(text_box.background_color)
+        background.setAlphaF(text_box.opacity)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(background)
+        painter.drawRoundedRect(rect, 16 if text_box.style_type == "rounded" else rect.height() / 2 if text_box.style_type == "pill" else 0, 16 if text_box.style_type == "rounded" else rect.height() / 2 if text_box.style_type == "pill" else 0)
+        content = rect.adjusted(padding_x, padding_y, -padding_x, -padding_y)
+        painter.setPen(QColor(text_box.text_color))
+        painter.drawText(QRectF(content.left(), content.top(), content.width(), line_height), Qt.AlignCenter, header)
+        for index, (label, value) in enumerate(rows):
+            top = content.top() + line_height * (index + 1)
+            row_rect = QRectF(content.left(), top, content.width(), line_height)
+            painter.drawText(row_rect, Qt.AlignVCenter | Qt.AlignLeft, label)
+            painter.drawText(row_rect, Qt.AlignVCenter | Qt.AlignRight, value)
+        if text_box.show_table_lines:
+            pen = painter.pen()
+            pen.setColor(QColor(text_box.table_line_color))
+            pen.setWidth(text_box.table_line_width)
+            painter.setPen(pen)
+            for row_index in range(1, len(rows) + 1):
+                line_y = content.top() + line_height * row_index
+                painter.drawLine(QPointF(content.left(), line_y), QPointF(content.right(), line_y))
 
     def _paint_badges(
         self,

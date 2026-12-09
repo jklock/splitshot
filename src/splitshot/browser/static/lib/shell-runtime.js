@@ -821,6 +821,7 @@ export function createShellRuntime({
       ["review-add-text-box", "manual"],
       ["review-add-imported-box", "imported_summary"],
       ["review-add-stage-name-box", "stage_name"],
+      ["review-add-condensed-summary-box", "condensed_summary"],
     ].forEach(([id, source]) => {
       $(id)?.addEventListener("click", () => addOverlayTextBox(source));
     });

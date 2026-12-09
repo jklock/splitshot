@@ -897,6 +897,9 @@ class OverlayTextBox:
     font_size: int = 14
     font_bold: bool = True
     font_italic: bool = False
+    show_table_lines: bool = True
+    table_line_color: str = "#ffffff"
+    table_line_width: int = 1
 
 
 @dataclass(slots=True)
@@ -1682,7 +1685,7 @@ def _normalize_scoring_color_map(data: dict[str, Any] | None) -> dict[str, str]:
     return normalized
 
 
-_TEXT_BOX_SOURCES = {"manual", "imported_summary", "match_summary", "stage_name"}
+_TEXT_BOX_SOURCES = {"manual", "imported_summary", "match_summary", "stage_name", "condensed_summary"}
 _TEXT_BOX_QUADRANTS = {
     "above_final",
     "top_left",
@@ -1887,6 +1890,9 @@ def _overlay_text_box_from_dict(
         font_size=max(8, min(72, int(data.get("font_size", 14) or 14))),
         font_bold=bool(data.get("font_bold", True)),
         font_italic=bool(data.get("font_italic", False)),
+        show_table_lines=bool(data.get("show_table_lines", True)),
+        table_line_color=str(data.get("table_line_color", "#ffffff") or "#ffffff"),
+        table_line_width=max(1, min(12, int(data.get("table_line_width", 1) or 1))),
     )
     if box.x is not None or box.y is not None:
         box.quadrant = "custom"
