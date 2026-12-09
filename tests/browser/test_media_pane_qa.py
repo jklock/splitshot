@@ -489,8 +489,7 @@ def test_media_inventory_disclosures_persist_without_stages_wrapper(
                 primary_toggle.click()
                 assert primary_toggle.get_attribute("aria-label") == "Expand Primary Media"
                 assert (
-                    page.locator("#media-pane .media-pane-section")
-                    .nth(1)
+                    primary_toggle.locator("xpath=ancestor::section[1]")
                     .get_attribute("class")
                     .endswith("collapsed")
                 )
