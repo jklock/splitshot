@@ -3430,8 +3430,73 @@ class ProjectController(QObject):
             "repeated_stage_numbers": [] if summary is None else summary.repeated_stage_numbers,
             "cancelled": len(created) < len(ordered_paths) and not failures,
         }
+        result["rows"] = self._batch_result_rows(created)
+        self.project.batch_import_result = deepcopy(result)
         self._set_status(f"Imported and assigned {len(created)} stage video(s).")
         return result
+
+    def _batch_result_rows(self, stages: list[ProjectStage] | None = None) -> list[dict[str, Any]]:
+        targets = stages if stages is not None else self.project.stages
+        return [
+            {
+                "stage_id": stage.id,
+                "source_filename": Path(stage.primary_media.path).name,
+                "stage_number": stage.assignment.stage_number if stage.assignment else stage.scoring.stage_number,
+                "stage_name": stage.assignment.stage_name if stage.assignment else stage.label,
+                "observed_ms": stage.assignment.observed_ms if stage.assignment else None,
+                "official_seconds": stage.assignment.official_seconds if stage.assignment else None,
+                "confidence": stage.assignment.confidence if stage.assignment else None,
+                "assignment_reason": stage.assignment.assignment_reason if stage.assignment else "",
+                "override_flag": bool(stage.assignment and stage.assignment.override_flag),
+            }
+            for stage in targets
+            if stage.primary_media.path and stage.assignment is not None
+        ]
+
+    def correct_batch_assignment(self, stage_id: str, stage_number: int, *, reset_override: bool = False) -> None:
+        stage = self._stage_by_id(stage_id)
+        if stage is None or stage.assignment is None:
+            raise ValueError("Stage assignment not found")
+        if stage.assignment.override_flag and not reset_override:
+            return
+        source_path = self._practiscore_source_path
+        scoring = self.project.scoring
+        if source_path is None:
+            raise ValueError("PractiScore source is required")
+        imported = next(
+            (
+                item.imported_stage
+                for item in import_practiscore_competitor_stages(
+                    source_path, scoring.match_type, scoring.competitor_name,
+                    scoring.competitor_place, self._practiscore_source_name,
+                )
+                if item.imported_stage.stage_number == stage_number
+            ),
+            None,
+        )
+        if imported is None:
+            raise ValueError("Selected official stage was not found")
+        stage.assignment.stage_number = imported.stage_number
+        stage.assignment.stage_name = imported.stage_name
+        stage.assignment.official_seconds = float(imported.raw_seconds or imported.final_time or 0.0)
+        stage.assignment.absolute_delta_seconds = abs(
+            stage.assignment.observed_ms / 1000.0 - stage.assignment.official_seconds
+        )
+        stage.assignment.assignment_reason = "manual" if not reset_override else "automatic"
+        stage.assignment.override_flag = not reset_override
+        stage.imported_stage_number = imported.stage_number
+        stage.imported_stage_name = imported.stage_name
+        stage.label = imported.stage_name or f"Stage {imported.stage_number}"
+        stage.scoring.imported_stage = deepcopy(imported)
+        stage.scoring.stage_number = imported.stage_number
+        self.project.batch_import_result["rows"] = self._batch_result_rows()
+        self.project.batch_import_result["repeated_stage_numbers"] = sorted(
+            number for number in {
+                row["stage_number"] for row in self.project.batch_import_result["rows"]
+            } if sum(row["stage_number"] == number for row in self.project.batch_import_result["rows"]) > 1
+        )
+        self.project.touch()
+        self.project_changed.emit()
 
     def import_stage_added(self, stage_id: str, path: str) -> None:
         stage = self._stage_by_id(stage_id)

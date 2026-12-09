@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from splitshot.browser import server as browser_server_module
+from splitshot.domain.models import Project, project_from_dict, project_to_dict
 
 
 def test_enumerate_media_folder_filters_direct_children_and_sorts_normalized_names(tmp_path: Path) -> None:
@@ -45,3 +46,17 @@ def test_media_pane_has_folder_import_preview_scaffold() -> None:
     assert 'pickPath("media_folder"' in source
     assert 'callApi("/api/media/folder/preview"' in source
     assert 'callApi("/api/media/folder/import"' in source
+
+
+def test_batch_import_result_round_trips_with_project() -> None:
+    project = Project(batch_import_result={"rows": [{"stage_id": "stage-1"}], "missing_stage_numbers": [2]})
+    restored = project_from_dict(project_to_dict(project))
+    assert restored.batch_import_result == project.batch_import_result
+
+
+def test_media_pane_renders_editable_batch_results() -> None:
+    source = Path("src/splitshot/browser/static/panes/media-pane.js").read_text()
+    assert "Import Results" in source
+    assert "Missing Videos" in source
+    assert "Repeated Assignments" in source
+    assert "/api/media/folder/correct" in source

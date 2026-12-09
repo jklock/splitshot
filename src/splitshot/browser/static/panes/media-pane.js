@@ -118,6 +118,11 @@ export function createMediaPane({
     return inputRoot || projectPath || "";
   }
 
+  function batchResult() {
+    const result = project().batch_import_result;
+    return result && typeof result === "object" ? result : {};
+  }
+
   function readSectionExpansion() {
     try {
       const parsed = JSON.parse(windowObject?.localStorage?.getItem(mediaSectionExpansionKey) || "{}");
@@ -296,7 +301,7 @@ export function createMediaPane({
         }
         setStatus(`Importing ${count} video${count === 1 ? "" : "s"}...`);
         const imported = await callApi("/api/media/folder/import", { paths: result.files || [] });
-        if (imported) setStatus(`Imported ${Number(imported.stage_ids?.length || 0)} stage video(s).`);
+        if (imported) setStatus("Batch import started.");
       }
       return result;
     });
@@ -397,6 +402,9 @@ export function createMediaPane({
     const added = stage ? stageAddedMedia(stage) : [];
     const primaryExpanded = sectionExpanded("primary");
     const addedExpanded = sectionExpanded("added");
+    const result = batchResult();
+    const rows = Array.isArray(result.rows) ? result.rows : [];
+    const rowMarkup = rows.map((row) => `<tr><td>${htmlEscape(row.source_filename)}</td><td>${htmlEscape(row.stage_number)}</td><td>${htmlEscape(row.stage_name)}</td><td>${htmlEscape(row.confidence ?? "")}</td><td><button class="btn-sm media-batch-correct-btn" data-stage-id="${htmlEscape(row.stage_id)}">Correct</button>${row.override_flag ? ' <button class="btn-sm media-batch-reset-btn" data-stage-id="' + htmlEscape(row.stage_id) + '">Re-identify</button>' : ""}</td></tr>`).join("");
     return `
       <section class="settings-section media-pane-section">
         <div class="section-header media-section-header">
@@ -406,6 +414,7 @@ export function createMediaPane({
           </div>
         </div>
       </section>
+      ${rows.length ? `<section class="settings-section media-pane-section"><div class="section-header media-section-header"><strong>Import Results</strong></div><div class="media-pane-section-body"><table><thead><tr><th>Video</th><th>Stage</th><th>Name</th><th>Confidence</th><th></th></tr></thead><tbody>${rowMarkup}</tbody></table>${(result.missing_stage_numbers || []).length ? `<p>Missing Videos: ${htmlEscape((result.missing_stage_numbers || []).join(", "))}</p>` : ""}${(result.repeated_stage_numbers || []).length ? `<p>Repeated Assignments: ${htmlEscape((result.repeated_stage_numbers || []).join(", "))}</p>` : ""}</div></section>` : ""}
       <section class="settings-section media-pane-section ${primaryExpanded ? "" : "collapsed"}">
         <div class="section-header media-section-header">
           <strong>Primary Media</strong>
@@ -457,6 +466,13 @@ export function createMediaPane({
       }
       if (target.closest(".media-import-folder-btn")) {
         void previewStageFolder();
+        return;
+      }
+      const correct = target.closest(".media-batch-correct-btn, .media-batch-reset-btn");
+      if (correct instanceof HTMLElement) {
+        const row = batchResult().rows?.find((item) => item.stage_id === correct.dataset.stageId);
+        const selected = windowObject.prompt("Official stage number", String(row?.stage_number || ""));
+        if (selected) void callApi("/api/media/folder/correct", { stage_id: correct.dataset.stageId, stage_number: Number(selected), reset_override: correct.classList.contains("media-batch-reset-btn") });
         return;
       }
       if (target.closest(".media-save-stage-btn")) {

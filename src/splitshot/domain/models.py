@@ -1132,6 +1132,7 @@ class Project:
     practiscore_source_file: str = ""
     excluded_imported_stage_numbers: list[int] = field(default_factory=list)
     global_settings_stage_id: str = ""
+    batch_import_result: dict[str, Any] = field(default_factory=dict)
 
     @property
     def active_stage(self) -> ProjectStage | None:
@@ -1619,6 +1620,7 @@ def project_to_dict(project: Project) -> dict[str, Any]:
     data["outro_clip"] = _serialize(project.outro_clip)
     data["practiscore_source_file"] = project.practiscore_source_file
     data["excluded_imported_stage_numbers"] = sorted(set(project.excluded_imported_stage_numbers))
+    data["batch_import_result"] = _serialize(project.batch_import_result)
     data.pop("_stages", None)
     data.pop("_queue", None)
     return _promote_camera_role_key(data)
@@ -3087,6 +3089,12 @@ def project_from_dict(data: dict[str, Any]) -> Project:
         )
         project.practiscore_source_file = str(data.get("practiscore_source_file", ""))
         project.global_settings_stage_id = str(data.get("global_settings_stage_id", "") or "")
+        raw_batch_result = data.get("batch_import_result", {})
+        project.batch_import_result = (
+            {str(key): value for key, value in raw_batch_result.items()}
+            if isinstance(raw_batch_result, dict)
+            else {}
+        )
         raw_excluded_stage_numbers = data.get("excluded_imported_stage_numbers", [])
         if isinstance(raw_excluded_stage_numbers, list):
             project.excluded_imported_stage_numbers = sorted(

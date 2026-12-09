@@ -642,6 +642,8 @@ class BrowserControlServer:
         self._processing_job: dict[str, Any] = {}
         self._processing_activity_last_at = 0.0
         self._processing_activity_last_phase = ""
+        self._batch_lock = threading.Lock()
+        self._batch_job: dict[str, Any] = {}
         self._session_dir = TemporaryDirectory(prefix="splitshot-browser-")
         self._session_path = Path(self._session_dir.name)
         self._display_names: dict[str, str] = {}
@@ -853,6 +855,41 @@ class BrowserControlServer:
                     deepcopy(item) for item in job["logs"] if int(item.get("seq", 0)) > after_log
                 ]
             }
+
+    def _start_batch_job(self, paths: list[str]) -> dict[str, Any]:
+        with self._batch_lock:
+            if self._batch_job.get("active"):
+                raise ValueError("A batch import is already running")
+            self._batch_job = {"id": uuid4().hex, "active": True, "cancel_requested": False, "progress": 0.0, "phase": "copy", "result": {}, "error": ""}
+
+        def run() -> None:
+            def progress(detail: dict[str, Any]) -> None:
+                with self._batch_lock:
+                    self._batch_job.update(detail)
+            try:
+                with self._controller_lock:
+                    result = self.controller.import_stage_folder(
+                        paths, progress_callback=progress,
+                        cancel_requested=lambda: bool(self._batch_job.get("cancel_requested")),
+                    )
+                    self.controller.autosave_project_if_needed()
+                with self._batch_lock:
+                    self._batch_job.update({"active": False, "progress": 1.0, "phase": "complete", "result": result})
+            except Exception as error:  # noqa: BLE001
+                with self._batch_lock:
+                    self._batch_job.update({"active": False, "phase": "failed", "error": str(error)})
+        threading.Thread(target=run, name="splitshot-batch-import", daemon=True).start()
+        return self._batch_snapshot()
+
+    def _batch_snapshot(self) -> dict[str, Any]:
+        with self._batch_lock:
+            return deepcopy(self._batch_job)
+
+    def _cancel_batch_job(self) -> dict[str, Any]:
+        with self._batch_lock:
+            if self._batch_job.get("active"):
+                self._batch_job["cancel_requested"] = True
+            return deepcopy(self._batch_job)
 
     def _prepare_browser_media(self, path: Path) -> tuple[Path, bool, str | None, str | None]:
         # Multiple video elements can request the same uncached PCM source at once.
@@ -1144,6 +1181,12 @@ class BrowserControlServer:
                 if self.path == "/api/media/folder/preview":
                     self._preview_media_folder()
                     return
+                if self.path == "/api/media/folder/status":
+                    self._send_json(server._batch_snapshot())
+                    return
+                if self.path == "/api/media/folder/cancel":
+                    self._send_json(server._cancel_batch_job())
+                    return
                 primary_media_prewarm_routes = {
                     "/api/project/open",
                     "/api/project/select-stage",
@@ -1226,6 +1269,7 @@ class BrowserControlServer:
                     "/api/project/stage/update": self._update_stage_metadata,
                     "/api/project/stage/import-primary": self._import_stage_primary,
                     "/api/media/folder/import": self._import_stage_folder,
+                    "/api/media/folder/correct": self._correct_batch_assignment,
                     "/api/project/stage/import-added": self._import_stage_added,
                     "/api/project/stage/set-primary": self._set_stage_primary,
                     "/api/project/stage/clear-primary": self._clear_stage_primary,
@@ -2556,7 +2600,17 @@ class BrowserControlServer:
                 if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
                     raise ValueError("paths must be a list of video paths")
                 server._bump_media_url_token()
-                controller.import_stage_folder(paths)
+                server._start_batch_job(paths)
+
+            def _correct_batch_assignment(self, payload: dict[str, Any]) -> None:
+                stage_id = str(payload.get("stage_id") or "")
+                if not stage_id:
+                    raise ValueError("stage_id is required")
+                controller.correct_batch_assignment(
+                    stage_id,
+                    int(payload["stage_number"]),
+                    reset_override=bool(payload.get("reset_override", False)),
+                )
 
             def _import_stage_added(self, payload: dict[str, Any]) -> None:
                 stage_id = str(payload.get("stage_id") or "")
