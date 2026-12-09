@@ -26,6 +26,10 @@ from splitshot.analysis.detection import (
     timing_change_proposals_from_review_suggestions,
 )
 from splitshot.analysis.sync import compute_sync_offset
+from splitshot.analysis.stage_assignment import (
+    assign_stages,
+    candidate_from_imported_stage,
+)
 from splitshot.config import (
     APPLICATION_DEFAULTS_SCHEMA_VERSION,
     AppSettings,
@@ -70,6 +74,7 @@ from splitshot.domain.models import (
     ShotMLSettings,
     ShotSource,
     TimingChangeProposal,
+    TimingEvidence,
     TimingEvent,
     UIState,
     VideoAsset,
@@ -124,6 +129,7 @@ from splitshot.scoring.practiscore import (
     default_ruleset_for_match_type,
     describe_practiscore_file,
     normalize_match_type,
+    import_practiscore_competitor_stages,
 )
 from splitshot.scoring.practiscore_sync_normalize import normalize_downloaded_practiscore_artifact
 from splitshot.scoring.practiscore_web_extract import (
@@ -3336,6 +3342,96 @@ class ProjectController(QObject):
         self.project.touch()
         self.project_changed.emit()
         self._set_status(f"Imported primary media for stage {stage.label}.")
+
+    def import_stage_folder(
+        self,
+        paths: list[str],
+        *,
+        progress_callback: Callable[[dict[str, Any]], None] | None = None,
+        cancel_requested: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        """Create, analyze, and globally assign one independent stage per video path."""
+        if self.project_path is None:
+            raise ValueError("Open a project before importing a stage folder.")
+        source_path = self._practiscore_source_path
+        scoring = self.project.scoring
+        if source_path is None or not scoring.match_type or not scoring.competitor_name.strip():
+            raise ValueError("Import PractiScore results and select a competitor before importing a stage folder.")
+        ordered_paths = sorted(dict.fromkeys(paths), key=lambda item: Path(item).name.casefold())
+        if not ordered_paths:
+            raise ValueError("No supported videos found in the selected folder.")
+        official_imports = import_practiscore_competitor_stages(
+            source_path,
+            scoring.match_type,
+            scoring.competitor_name,
+            scoring.competitor_place,
+            self._practiscore_source_name,
+        )
+        candidates = [candidate_from_imported_stage(item.imported_stage) for item in official_imports]
+        if not candidates:
+            raise ValueError("No official PractiScore stages were found for the selected competitor.")
+        created: list[ProjectStage] = []
+        failures: list[dict[str, str]] = []
+        for index, path in enumerate(ordered_paths, start=1):
+            if cancel_requested is not None and cancel_requested():
+                break
+            try:
+                stage = self.create_stage(Path(path).stem)
+                self.import_stage_primary(stage.id, path)
+                self.select_stage(stage.id)
+                self.analyze_primary()
+                self._sync_project_to_active_stage()
+                created.append(stage)
+                if progress_callback is not None:
+                    progress_callback({"phase": "shotml", "stage_index": index, "stage_count": len(ordered_paths), "stage_label": stage.label, "progress": index / len(ordered_paths)})
+            except Exception as error:  # noqa: BLE001
+                failures.append({"path": path, "error": str(error)})
+        evidence: list[TimingEvidence] = []
+        stages_by_path: dict[str, ProjectStage] = {}
+        for stage in created:
+            shots = stage.analysis.shots
+            if not shots:
+                failures.append({"path": stage.primary_media.path, "error": "No ShotML timing evidence found."})
+                continue
+            observed_ms = max(int(shot.time_ms) for shot in shots) - int(stage.analysis.beep_time_ms_primary or 0)
+            confidences = [shot.confidence for shot in shots if shot.confidence is not None]
+            evidence.append(TimingEvidence(source_path=stage.primary_media.path, observed_ms=max(0, observed_ms), detector_quality=(sum(confidences) / len(confidences) if confidences else 0.0)))
+            stages_by_path[stage.primary_media.path] = stage
+        summary = assign_stages(evidence, candidates) if evidence else None
+        imports_by_number = {item.imported_stage.stage_number: item.imported_stage for item in official_imports}
+        if summary is not None:
+            for assignment in summary.assignments:
+                stage = stages_by_path[assignment.timing_evidence.source_path]
+                imported = imports_by_number[assignment.stage_number]
+                stage.assignment = assignment
+                stage.imported_stage_number = imported.stage_number
+                stage.imported_stage_name = imported.stage_name
+                stage.label = imported.stage_name or f"Stage {imported.stage_number}"
+                stage.scoring.imported_stage = deepcopy(imported)
+                stage.scoring.stage_number = imported.stage_number
+                stage.scoring.match_type = imported.match_type
+                stage.scoring.competitor_name = imported.competitor_name
+                stage.scoring.competitor_place = imported.competitor_place
+                stage.scoring.classification = imported.classification
+                stage.scoring.division = imported.division
+                stage.scoring.penalties = max(0.0, float(imported.manual_penalties))
+                stage.scoring.penalty_counts = dict(imported.penalty_counts)
+        if created:
+            self.select_stage(created[0].id)
+            self.set_global_settings_primary(created[0].id)
+            self.add_all_stages_to_queue()
+        self.project.touch()
+        self.project_changed.emit()
+        result = {
+            "stage_ids": [stage.id for stage in created],
+            "failures": failures,
+            "assignments": [] if summary is None else [asdict(item) for item in summary.assignments],
+            "missing_stage_numbers": [] if summary is None else summary.missing_stage_numbers,
+            "repeated_stage_numbers": [] if summary is None else summary.repeated_stage_numbers,
+            "cancelled": len(created) < len(ordered_paths) and not failures,
+        }
+        self._set_status(f"Imported and assigned {len(created)} stage video(s).")
+        return result
 
     def import_stage_added(self, stage_id: str, path: str) -> None:
         stage = self._stage_by_id(stage_id)

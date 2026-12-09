@@ -44,3 +44,4 @@ def test_media_pane_has_folder_import_preview_scaffold() -> None:
     assert "Import Stage Folder" in source
     assert 'pickPath("media_folder"' in source
     assert 'callApi("/api/media/folder/preview"' in source
+    assert 'callApi("/api/media/folder/import"' in source

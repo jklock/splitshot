@@ -290,7 +290,13 @@ export function createMediaPane({
       const result = await callApi("/api/media/folder/preview", { path: folder });
       if (result) {
         const count = Number(result.count || 0);
-        setStatus(count ? `${count} video${count === 1 ? "" : "s"} ready for batch import.` : "No supported videos found in that folder.");
+        if (!count) {
+          setStatus("No supported videos found in that folder.");
+          return result;
+        }
+        setStatus(`Importing ${count} video${count === 1 ? "" : "s"}...`);
+        const imported = await callApi("/api/media/folder/import", { paths: result.files || [] });
+        if (imported) setStatus(`Imported ${Number(imported.stage_ids?.length || 0)} stage video(s).`);
       }
       return result;
     });

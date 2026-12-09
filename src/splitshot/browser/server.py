@@ -1225,6 +1225,7 @@ class BrowserControlServer:
                     "/api/project/stage/delete": self._delete_stage,
                     "/api/project/stage/update": self._update_stage_metadata,
                     "/api/project/stage/import-primary": self._import_stage_primary,
+                    "/api/media/folder/import": self._import_stage_folder,
                     "/api/project/stage/import-added": self._import_stage_added,
                     "/api/project/stage/set-primary": self._set_stage_primary,
                     "/api/project/stage/clear-primary": self._clear_stage_primary,
@@ -2549,6 +2550,13 @@ class BrowserControlServer:
                     raise ValueError("stage_id and path are required")
                 server._bump_media_url_token()
                 controller.import_stage_primary(stage_id, path)
+
+            def _import_stage_folder(self, payload: dict[str, Any]) -> None:
+                paths = payload.get("paths")
+                if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
+                    raise ValueError("paths must be a list of video paths")
+                server._bump_media_url_token()
+                controller.import_stage_folder(paths)
 
             def _import_stage_added(self, payload: dict[str, Any]) -> None:
                 stage_id = str(payload.get("stage_id") or "")
