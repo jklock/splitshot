@@ -10,7 +10,7 @@ on:
 jobs:
   macos-tests:
     name: macos-tests
-    runs-on: macos-latest
+    runs-on: macos-13
     env:
       QT_QPA_PLATFORM: offscreen
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
