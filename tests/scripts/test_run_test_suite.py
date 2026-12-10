@@ -52,6 +52,7 @@ def test_runner_dry_run_expands_browser_suite_one_by_one_as_json() -> None:
     assert payload["summary"]["dry_run"] is True
     expected_targets = {
         ("tests/browser/test_action_control_single_interaction_audit.py",),
+        ("tests/browser/test_batch_folder_import_phase_c1.py",),
         ("tests/browser/test_browser_control.py",),
         ("tests/browser/test_browser_control_coverage_matrix.py",),
         ("tests/browser/test_browser_control_inventory_audit.py",),
