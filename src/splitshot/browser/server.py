@@ -1182,10 +1182,11 @@ class BrowserControlServer:
                     self._preview_media_folder()
                     return
                 if self.path == "/api/media/folder/status":
-                    self._send_json(server._batch_snapshot())
+                    self._send_json(self._browser_state())
                     return
                 if self.path == "/api/media/folder/cancel":
-                    self._send_json(server._cancel_batch_job())
+                    server._cancel_batch_job()
+                    self._send_json(self._browser_state())
                     return
                 primary_media_prewarm_routes = {
                     "/api/project/open",
@@ -1508,6 +1509,7 @@ class BrowserControlServer:
                 payload["project"]["path"] = (
                     "" if controller.project_path is None else str(controller.project_path)
                 )
+                payload["batch_job"] = server._batch_snapshot()
                 return payload
 
             def _start_practiscore_session(self) -> None:

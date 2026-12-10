@@ -73,8 +73,26 @@ def test_media_pane_renders_editable_batch_results() -> None:
     assert "Import Results" in source
     assert "Missing Videos" in source
     assert "Repeated Assignments" in source
+    assert "Observed / Official / Delta" in source
+    assert "media-batch-results-table" in source
     assert "/api/media/folder/correct" in source
     assert "/api/media/folder/reidentify" in source
+    assert "/api/media/folder/status" in source
+    assert "/api/media/folder/cancel" in source
+    assert "media-batch-correction-modal" in Path("src/splitshot/browser/static/index.html").read_text()
+    assert "windowObject.prompt" not in source
+
+
+def test_condensed_summary_browser_preview_uses_the_export_table_contract() -> None:
+    source = Path("src/splitshot/browser/static/panes/overlay-pane.js").read_text()
+    styles = Path("src/splitshot/browser/static/styles/components.css").read_text()
+
+    assert "applyCondensedSummaryPreview" in source
+    assert "show_table_lines: box.show_table_lines" in source
+    assert "table_line_color: box.table_line_color" in source
+    assert "table_line_width: box.table_line_width" in source
+    assert "condensed-summary-row" in styles
+    assert "condensed-summary-lines" in styles
 
 
 def test_reidentify_batch_stage_reruns_shotml_and_refreshes_automatic_assignment(monkeypatch) -> None:

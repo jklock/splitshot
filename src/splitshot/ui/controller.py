@@ -3376,6 +3376,16 @@ class ProjectController(QObject):
             if cancel_requested is not None and cancel_requested():
                 break
             try:
+                if progress_callback is not None:
+                    progress_callback(
+                        {
+                            "phase": "import",
+                            "stage_index": index - 1,
+                            "stage_count": len(ordered_paths),
+                            "stage_label": Path(path).name,
+                            "progress": (index - 1) / len(ordered_paths),
+                        }
+                    )
                 stage = self.create_stage(Path(path).stem)
                 self.import_stage_primary(stage.id, path)
                 self.select_stage(stage.id)

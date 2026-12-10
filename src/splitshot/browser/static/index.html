@@ -1359,6 +1359,28 @@
       </section>
     </div>
 
+    <div id="media-batch-correction-modal" class="modal" hidden>
+      <div class="modal-backdrop" data-close-media-batch-correction="true"></div>
+      <section class="modal-dialog media-batch-correction-dialog" role="dialog" aria-modal="true" aria-labelledby="media-batch-correction-title">
+        <div class="modal-header">
+          <div>
+            <h2 id="media-batch-correction-title">Correct Stage Assignment</h2>
+            <p id="media-batch-correction-summary"></p>
+          </div>
+          <button id="close-media-batch-correction" type="button" data-close-media-batch-correction="true">Close</button>
+        </div>
+        <form id="media-batch-correction-form" class="control-grid">
+          <label>Official stage number
+            <input id="media-batch-correction-stage-number" type="number" min="1" step="1" required />
+          </label>
+          <div class="modal-actions">
+            <button id="cancel-media-batch-correction" type="button" data-close-media-batch-correction="true">Cancel</button>
+            <button id="media-batch-correction-confirm" class="btn-primary" type="submit">Apply Assignment</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
     <script type="module" src="/static/app.js?v=20260916a"></script>
   </body>
 </html>

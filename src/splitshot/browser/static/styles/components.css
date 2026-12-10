@@ -215,6 +215,35 @@
   pointer-events: auto;
 }
 
+#custom-overlay .overlay-badge.condensed-summary-badge {
+  align-items: stretch;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+  line-height: 1.2;
+  text-align: left;
+  white-space: normal;
+}
+
+.condensed-summary-header {
+  padding-bottom: 0.25em;
+  text-align: center;
+}
+
+.condensed-summary-row {
+  display: grid;
+  gap: 1em;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.condensed-summary-row > :last-child {
+  text-align: right;
+}
+
+.condensed-summary-badge.condensed-summary-lines .condensed-summary-row {
+  border-top: var(--condensed-summary-line-width, 1px) solid var(--condensed-summary-line-color, #ffffff);
+}
+
 .popup-overlay {
   display: block;
   height: auto;

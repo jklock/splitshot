@@ -12,6 +12,9 @@ export function createMediaPane({
 } = {}) {
   const mediaSectionExpansionKey = "splitshot.media.sectionExpanded";
   let mediaMutationPending = false;
+  let batchPollTimer = null;
+  let batchCorrection = null;
+  let correctionModalBound = false;
 
   function currentState() {
     return getState() || {};
@@ -121,6 +124,97 @@ export function createMediaPane({
   function batchResult() {
     const result = project().batch_import_result;
     return result && typeof result === "object" ? result : {};
+  }
+
+  function batchJob() {
+    const job = currentState().batch_job;
+    return job && typeof job === "object" ? job : {};
+  }
+
+  function batchProgressLabel(job = batchJob()) {
+    const progress = Math.round(Math.max(0, Math.min(1, Number(job.progress || 0))) * 100);
+    const current = String(job.stage_label || job.current_file || job.source_filename || "").trim();
+    const phase = String(job.phase || "preparing").replaceAll("_", " ");
+    const count = Number(job.stage_count || 0);
+    const index = Number(job.stage_index || 0);
+    const position = count > 0 ? ` · ${Math.min(index + 1, count)}/${count}` : "";
+    return `${progress}% · ${phase}${position}${current ? ` · ${fileName(current)}` : ""}`;
+  }
+
+  function stopBatchPolling() {
+    if (batchPollTimer !== null) windowObject.clearTimeout(batchPollTimer);
+    batchPollTimer = null;
+  }
+
+  function scheduleBatchPolling() {
+    stopBatchPolling();
+    if (!batchJob().active) return;
+    batchPollTimer = windowObject.setTimeout(async () => {
+      const result = await callApi("/api/media/folder/status", {});
+      if (result) render();
+      scheduleBatchPolling();
+    }, 700);
+  }
+
+  async function requestBatchCancellation() {
+    if (!batchJob().active) return;
+    const result = await callApi("/api/media/folder/cancel", {});
+    if (result) {
+      setStatus("Cancellation requested. The current video will finish first.");
+      render();
+      scheduleBatchPolling();
+    }
+  }
+
+  function closeBatchCorrection() {
+    const modal = $("media-batch-correction-modal");
+    if (modal) modal.hidden = true;
+    batchCorrection = null;
+  }
+
+  function openBatchCorrection(row, resetOverride = false) {
+    if (!row?.stage_id) return;
+    const modal = $("media-batch-correction-modal");
+    const input = $("media-batch-correction-stage-number");
+    if (!modal || !input) return;
+    batchCorrection = { stageId: row.stage_id, resetOverride };
+    $("media-batch-correction-title").textContent = resetOverride ? "Reset Manual Assignment" : "Correct Stage Assignment";
+    $("media-batch-correction-summary").textContent = resetOverride
+      ? `Reset the manual override for ${row.source_filename} and apply the selected official stage.`
+      : `Assign ${row.source_filename} to its official stage number.`;
+    $("media-batch-correction-confirm").textContent = resetOverride ? "Reset and Apply" : "Apply Assignment";
+    input.value = String(row.stage_number || "");
+    modal.hidden = false;
+    input.focus();
+    input.select();
+  }
+
+  function bindCorrectionModal() {
+    if (correctionModalBound) return;
+    correctionModalBound = true;
+    const modal = $("media-batch-correction-modal");
+    const form = $("media-batch-correction-form");
+    if (!modal || !form) return;
+    modal.addEventListener("click", (event) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target?.closest("[data-close-media-batch-correction]")) closeBatchCorrection();
+    });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const stageNumber = Number($("media-batch-correction-stage-number")?.value);
+      if (!batchCorrection || !Number.isInteger(stageNumber) || stageNumber < 1) {
+        setStatus("Enter a valid official stage number.");
+        return;
+      }
+      const correction = batchCorrection;
+      closeBatchCorrection();
+      const result = await callApi("/api/media/folder/correct", {
+        stage_id: correction.stageId,
+        stage_number: stageNumber,
+        reset_override: correction.resetOverride,
+      });
+      if (result) setStatus(correction.resetOverride ? "Manual override reset and assignment applied." : "Stage assignment updated.");
+    });
   }
 
   function readSectionExpansion() {
@@ -301,7 +395,11 @@ export function createMediaPane({
         }
         setStatus(`Importing ${count} video${count === 1 ? "" : "s"}...`);
         const imported = await callApi("/api/media/folder/import", { paths: result.files || [] });
-        if (imported) setStatus("Batch import started.");
+        if (imported) {
+          setStatus("Batch import started.");
+          render();
+          scheduleBatchPolling();
+        }
       }
       return result;
     });
@@ -404,7 +502,18 @@ export function createMediaPane({
     const addedExpanded = sectionExpanded("added");
     const result = batchResult();
     const rows = Array.isArray(result.rows) ? result.rows : [];
-    const rowMarkup = rows.map((row) => `<tr><td>${htmlEscape(row.source_filename)}</td><td>${htmlEscape(row.stage_number)}</td><td>${htmlEscape(row.stage_name)}</td><td>${htmlEscape(row.confidence ?? "")}</td><td><button class="btn-sm media-batch-correct-btn" data-stage-id="${htmlEscape(row.stage_id)}">Correct</button>${row.override_flag ? ' <button class="btn-sm media-batch-reset-btn" data-stage-id="' + htmlEscape(row.stage_id) + '">Reset Override</button>' : ' <button class="btn-sm media-batch-reidentify-btn" data-stage-id="' + htmlEscape(row.stage_id) + '">Re-identify</button>'}</td></tr>`).join("");
+    const job = batchJob();
+    const rowMarkup = rows.map((row) => {
+      const observedSeconds = row.observed_ms == null ? "—" : `${(Number(row.observed_ms) / 1000).toFixed(2)}s`;
+      const officialSeconds = row.official_seconds == null ? "—" : `${Number(row.official_seconds).toFixed(2)}s`;
+      const delta = row.observed_ms == null || row.official_seconds == null
+        ? "—"
+        : `${((Number(row.observed_ms) / 1000) - Number(row.official_seconds)).toFixed(2)}s`;
+      return `<div>${htmlEscape(row.source_filename)}</div><div>${htmlEscape(row.stage_number)} · ${htmlEscape(row.stage_name)}</div><div>${htmlEscape(observedSeconds)} / ${htmlEscape(officialSeconds)} / ${htmlEscape(delta)}</div><div>${htmlEscape(row.assignment_reason || "—")}</div><div>${htmlEscape(row.confidence == null ? "—" : `${Math.round(Number(row.confidence) * 100)}%`)}</div><div class="media-batch-result-actions"><button class="btn-sm media-batch-correct-btn" type="button" data-stage-id="${htmlEscape(row.stage_id)}">Correct</button>${row.override_flag ? ' <button class="btn-sm media-batch-reset-btn" type="button" data-stage-id="' + htmlEscape(row.stage_id) + '">Reset Override</button>' : ' <button class="btn-sm media-batch-reidentify-btn" type="button" data-stage-id="' + htmlEscape(row.stage_id) + '">Re-identify</button>'}</div>`;
+    }).join("");
+    const progressMarkup = job.active || job.cancel_requested
+      ? `<section class="settings-section media-pane-section media-batch-progress" aria-live="polite"><div class="section-header media-section-header"><strong>Importing Stages</strong><span class="pane-status-text">${htmlEscape(batchProgressLabel(job))}</span></div><div class="media-pane-section-body"><div class="media-batch-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(Math.max(0, Math.min(1, Number(job.progress || 0))) * 100)}"><span style="width: ${Math.max(0, Math.min(100, Number(job.progress || 0) * 100))}%"></span></div><div class="media-batch-progress-actions"><small>${job.cancel_requested ? "Cancellation requested; finishing the current video." : "Stages are imported sequentially to preserve their source order."}</small><button class="btn-sm media-batch-cancel-btn" type="button" ${job.cancel_requested ? "disabled" : ""}>Cancel After Current</button></div></div></section>`
+      : "";
     return `
       <section class="settings-section media-pane-section">
         <div class="section-header media-section-header">
@@ -414,7 +523,8 @@ export function createMediaPane({
           </div>
         </div>
       </section>
-      ${rows.length ? `<section class="settings-section media-pane-section"><div class="section-header media-section-header"><strong>Import Results</strong></div><div class="media-pane-section-body"><table><thead><tr><th>Video</th><th>Stage</th><th>Name</th><th>Confidence</th><th></th></tr></thead><tbody>${rowMarkup}</tbody></table>${(result.missing_stage_numbers || []).length ? `<p>Missing Videos: ${htmlEscape((result.missing_stage_numbers || []).join(", "))}</p>` : ""}${(result.repeated_stage_numbers || []).length ? `<p>Repeated Assignments: ${htmlEscape((result.repeated_stage_numbers || []).join(", "))}</p>` : ""}</div></section>` : ""}
+      ${progressMarkup}
+      ${rows.length ? `<section class="settings-section media-pane-section"><div class="section-header media-section-header"><strong>Import Results</strong></div><div class="media-pane-section-body"><div class="data-table media-batch-results-table" aria-label="Batch import assignment results"><div class="head">Video</div><div class="head">Assignment</div><div class="head">Observed / Official / Delta</div><div class="head">Reason</div><div class="head">Confidence</div><div class="head">Actions</div>${rowMarkup}</div>${(result.missing_stage_numbers || []).length ? `<div class="media-batch-notice"><strong>Missing Videos</strong><span>${htmlEscape((result.missing_stage_numbers || []).join(", "))}</span></div>` : ""}${(result.repeated_stage_numbers || []).length ? `<div class="media-batch-notice"><strong>Repeated Assignments</strong><span>${htmlEscape((result.repeated_stage_numbers || []).join(", "))}</span></div>` : ""}</div></section>` : ""}
       <section class="settings-section media-pane-section ${primaryExpanded ? "" : "collapsed"}">
         <div class="section-header media-section-header">
           <strong>Primary Media</strong>
@@ -476,8 +586,11 @@ export function createMediaPane({
       const correct = target.closest(".media-batch-correct-btn, .media-batch-reset-btn");
       if (correct instanceof HTMLElement) {
         const row = batchResult().rows?.find((item) => item.stage_id === correct.dataset.stageId);
-        const selected = windowObject.prompt("Official stage number", String(row?.stage_number || ""));
-        if (selected) void callApi("/api/media/folder/correct", { stage_id: correct.dataset.stageId, stage_number: Number(selected), reset_override: correct.classList.contains("media-batch-reset-btn") });
+        openBatchCorrection(row, correct.classList.contains("media-batch-reset-btn"));
+        return;
+      }
+      if (target.closest(".media-batch-cancel-btn")) {
+        void requestBatchCancellation();
         return;
       }
       if (target.closest(".media-save-stage-btn")) {
@@ -568,7 +681,9 @@ export function createMediaPane({
     const addedIdentity = added
       .map((source) => `${source.id || ""}:${source?.asset?.path || source?.path || ""}`)
       .join(",");
-    return `${stage?.id || ""}|${stages().length}|${primaryIdentity}|${addedIdentity}|${primaryExpanded}|${addedExpanded}|${project()?.global_settings_stage_id || ""}|${Boolean(stage?.ignore_global_settings)}|${mediaMutationPending}`;
+    const job = batchJob();
+    const result = batchResult();
+    return `${stage?.id || ""}|${stages().length}|${primaryIdentity}|${addedIdentity}|${primaryExpanded}|${addedExpanded}|${project()?.global_settings_stage_id || ""}|${Boolean(stage?.ignore_global_settings)}|${mediaMutationPending}|${JSON.stringify(job)}|${JSON.stringify(result)}`;
   }
 
   function syncScalarControls(pane, stage) {
@@ -683,9 +798,11 @@ export function createMediaPane({
     `;
     pane.dataset.renderStructureKey = structureKey;
     bindEvents(pane);
+    if (batchJob().active) scheduleBatchPolling();
   }
 
   function mount() {
+    bindCorrectionModal();
     render();
   }
 

@@ -285,6 +285,32 @@ def _get_json(url: str) -> dict:
         return json.loads(response.read().decode("utf-8"))
 
 
+def test_batch_status_and_cancel_return_full_browser_state() -> None:
+    server = BrowserControlServer(controller=ProjectController(), port=0)
+    server._batch_job = {
+        "id": "batch-1",
+        "active": True,
+        "cancel_requested": False,
+        "progress": 0.25,
+        "phase": "shotml",
+        "stage_index": 1,
+        "stage_count": 4,
+        "stage_label": "Stage 2.mp4",
+        "result": {},
+        "error": "",
+    }
+    server.start_background(open_browser=False)
+    try:
+        status = _post_json(f"{server.url}api/media/folder/status", {})
+        assert status["project"]
+        assert status["batch_job"]["progress"] == 0.25
+        cancelled = _post_json(f"{server.url}api/media/folder/cancel", {})
+        assert cancelled["project"]
+        assert cancelled["batch_job"]["cancel_requested"] is True
+    finally:
+        server.shutdown()
+
+
 def _read_project_json(project_path: Path) -> dict:
     return json.loads((project_path / "project.json").read_text(encoding="utf-8"))
 

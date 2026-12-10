@@ -15,7 +15,7 @@ EXPECTED_DYNAMIC_LITERAL_CONTROL_COUNTS = {
     "app.js": 39,
     "lib/shell-runtime.js": 5,
     "panes/intro-outro-pane.js": 24,
-    "panes/media-pane.js": 19,
+    "panes/media-pane.js": 20,
     "panes/queue-pane.js": 10,
     "panes/review-pane.js": 26,
     "panes/trim-sync-pane.js": 26,
@@ -174,6 +174,10 @@ id:bubble-height
 id:bubble-width
 id:close-color-picker
 id:close-export-log
+id:close-media-batch-correction
+id:cancel-media-batch-correction
+id:media-batch-correction-confirm
+id:media-batch-correction-stage-number
 id:collapse-metrics
 id:collapse-scoring
 id:collapse-timing
