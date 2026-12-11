@@ -10,7 +10,6 @@ from splitshot.domain.models import (
     Project,
     ShotEvent,
     StageAssignment,
-    TimingEvidence,
     VideoAsset,
     project_from_dict,
     project_to_dict,
@@ -66,6 +65,71 @@ def test_batch_import_result_round_trips_with_project() -> None:
     project = Project(batch_import_result={"rows": [{"stage_id": "stage-1"}], "missing_stage_numbers": [2]})
     restored = project_from_dict(project_to_dict(project))
     assert restored.batch_import_result == project.batch_import_result
+
+
+def test_prepare_practiscore_batch_import_does_not_create_uncaptured_official_stages(
+    tmp_path: Path,
+) -> None:
+    controller = ProjectController()
+    controller.new_project()
+    controller.save_project(str(tmp_path / "partial-footage.ssproj"))
+    controller.set_practiscore_context(match_type="idpa", competitor_name="John Klockenkemper")
+
+    source = Path(__file__).resolve().parents[2] / "example_data" / "IDPA" / "IDPA.csv"
+    controller.prepare_practiscore_batch_import(str(source), source_name="IDPA.csv")
+
+    assert controller.project.stages == []
+    assert controller._practiscore_source_path is not None
+    assert controller._practiscore_source_path.name == "IDPA.csv"
+
+
+def test_batch_import_applies_penalties_from_the_matched_stage_import(
+    monkeypatch, tmp_path: Path
+) -> None:
+    controller = ProjectController()
+    controller.new_project()
+    controller.save_project(str(tmp_path / "batch-import.ssproj"))
+    controller.project.scoring.match_type = "uspsa"
+    controller.project.scoring.competitor_name = "Ada"
+    controller._practiscore_source_path = Path("scores.csv")
+
+    def stage_import(number: int, seconds: float, penalties: float) -> PractiScoreStageImport:
+        return PractiScoreStageImport(
+            ruleset="uspsa_comstock",
+            manual_penalties=penalties,
+            penalty_counts={"procedural_errors": penalties},
+            imported_stage=ImportedStageScore(
+                match_type="uspsa",
+                competitor_name="Ada",
+                stage_number=number,
+                stage_name=f"Stage {number}",
+                raw_seconds=seconds,
+            ),
+        )
+
+    def fake_import_primary(stage_id: str, path: str) -> None:
+        stage = next(item for item in controller.project.stages if item.id == stage_id)
+        stage.primary_media = VideoAsset(path=path)
+
+    def fake_analysis() -> None:
+        controller.project.analysis.beep_time_ms_primary = 0
+        controller.project.analysis.shots = [ShotEvent(time_ms=10_000)]
+
+    monkeypatch.setattr(controller, "import_stage_primary", fake_import_primary)
+    monkeypatch.setattr(controller, "analyze_primary", fake_analysis)
+    monkeypatch.setattr(controller, "_refresh_practiscore_comparison_for_active_stage", lambda: None)
+    monkeypatch.setattr(
+        controller_module,
+        "import_practiscore_competitor_stages",
+        lambda *_args, **_kwargs: [stage_import(1, 10.0, 3.0)],
+    )
+
+    result = controller.import_stage_folder(["captured-stage.mp4"])
+
+    assert result["failures"] == []
+    stage = controller.project.stages[0]
+    assert stage.scoring.penalties == 3.0
+    assert stage.scoring.penalty_counts == {"procedural_errors": 3.0}
 
 
 def test_media_pane_renders_editable_batch_results() -> None:

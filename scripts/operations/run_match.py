@@ -1,19 +1,26 @@
-#!/usr/bin/env python3
 """Plan or run a complete SplitShot match intake outside the application UI."""
 
 from __future__ import annotations
 
 import argparse
 import json
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 MEDIA_EXTENSIONS = {".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".webm", ".wmv"}
+MANAGED_PROJECT_DIRS = {"CSV", "Input", "IntroOutro", "Markers", "Output"}
 
 
 def supported_media(folder: Path) -> list[Path]:
     return sorted(
-        (path for path in folder.rglob("*") if path.is_file() and path.suffix.lower() in MEDIA_EXTENSIONS),
+        (
+            path
+            for path in folder.rglob("*")
+            if path.is_file()
+            and path.suffix.lower() in MEDIA_EXTENSIONS
+            and not any(parent.name in MANAGED_PROJECT_DIRS for parent in path.relative_to(folder).parents)
+        ),
         key=lambda path: path.relative_to(folder).as_posix().casefold(),
     )
 
@@ -21,7 +28,7 @@ def supported_media(folder: Path) -> list[Path]:
 def load_defaults(path: Path) -> dict[str, Any]:
     payload = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
-        raise ValueError("Defaults must be a JSON object.")
+        raise TypeError("Defaults must be a JSON object.")
     return payload
 
 
@@ -50,6 +57,11 @@ def run_match(plan: dict[str, Any], project_path: Path, defaults: dict[str, Any]
     from splitshot.ui.controller import ProjectController
 
     controller = ProjectController()
+    captured_project_defaults = defaults.get("project_defaults")
+    if captured_project_defaults:
+        if not isinstance(captured_project_defaults, dict):
+            raise ValueError("project_defaults must be an object.")
+        controller.settings.project_defaults = deepcopy(captured_project_defaults)
     settings_defaults = defaults.get("settings_defaults")
     if settings_defaults:
         if not isinstance(settings_defaults, dict):
@@ -62,12 +74,12 @@ def run_match(plan: dict[str, Any], project_path: Path, defaults: dict[str, Any]
     controller.new_project()
     controller.save_project(str(project_path))
     context = plan["context"]
-    controller.import_practiscore_file(plan["practiscore_csv"])
     controller.set_practiscore_context(
         match_type=str(context["match_type"]),
         competitor_name=str(context["competitor_name"]),
         competitor_place=context.get("competitor_place"),
     )
+    controller.prepare_practiscore_batch_import(plan["practiscore_csv"])
     result = controller.import_stage_folder(plan["videos"])
     controller.save_project()
     blockers = list(result.get("failures") or [])

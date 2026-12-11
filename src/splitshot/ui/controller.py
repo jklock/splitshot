@@ -25,11 +25,11 @@ from splitshot.analysis.detection import (
     analyze_video_audio,
     timing_change_proposals_from_review_suggestions,
 )
-from splitshot.analysis.sync import compute_sync_offset
 from splitshot.analysis.stage_assignment import (
     assign_stages,
     candidate_from_imported_stage,
 )
+from splitshot.analysis.sync import compute_sync_offset
 from splitshot.config import (
     APPLICATION_DEFAULTS_SCHEMA_VERSION,
     AppSettings,
@@ -74,8 +74,8 @@ from splitshot.domain.models import (
     ShotMLSettings,
     ShotSource,
     TimingChangeProposal,
-    TimingEvidence,
     TimingEvent,
+    TimingEvidence,
     UIState,
     VideoAsset,
     _combined_export_settings_from_dict,
@@ -128,8 +128,8 @@ from splitshot.scoring.practiscore import (
     _normalize_name,
     default_ruleset_for_match_type,
     describe_practiscore_file,
-    normalize_match_type,
     import_practiscore_competitor_stages,
+    normalize_match_type,
 )
 from splitshot.scoring.practiscore_sync_normalize import normalize_downloaded_practiscore_artifact
 from splitshot.scoring.practiscore_web_extract import (
@@ -1434,6 +1434,20 @@ class ProjectController(QObject):
         self.project.excluded_imported_stage_numbers = []
         self._rebuild_stages_from_practiscore_source(path, source_name)
         self._import_practiscore_source_for_all_stages(path, source_name)
+
+    def prepare_practiscore_batch_import(self, path: str, source_name: str | None = None) -> None:
+        """Stage a source for timing-based batch assignment without creating official stages.
+
+        A folder may contain only a subset of the videos recorded at a match.
+        Creating every official stage first would make those placeholders part of
+        the batch and can force normalization of stages that have no result.
+        """
+        path = self._stage_practiscore_source_path(path, source_name=source_name)
+        self._set_practiscore_source(path, source_name)
+        self.project.scoring.enabled = True
+        self.project.touch()
+        self.project_changed.emit()
+        self._set_status("Prepared PractiScore results for batch stage assignment.")
 
     def _rebuild_stages_from_practiscore_source(
         self, path: str, source_name: str | None = None
@@ -3366,6 +3380,7 @@ class ProjectController(QObject):
             scoring.competitor_name,
             scoring.competitor_place,
             self._practiscore_source_name,
+            allow_missing_stage_times=True,
         )
         candidates = [candidate_from_imported_stage(item.imported_stage) for item in official_imports]
         if not candidates:
@@ -3408,11 +3423,12 @@ class ProjectController(QObject):
             evidence.append(TimingEvidence(source_path=stage.primary_media.path, observed_ms=max(0, observed_ms), detector_quality=(sum(confidences) / len(confidences) if confidences else 0.0)))
             stages_by_path[stage.primary_media.path] = stage
         summary = assign_stages(evidence, candidates) if evidence else None
-        imports_by_number = {item.imported_stage.stage_number: item.imported_stage for item in official_imports}
+        imports_by_number = {item.imported_stage.stage_number: item for item in official_imports}
         if summary is not None:
             for assignment in summary.assignments:
                 stage = stages_by_path[assignment.timing_evidence.source_path]
-                imported = imports_by_number[assignment.stage_number]
+                stage_import = imports_by_number[assignment.stage_number]
+                imported = stage_import.imported_stage
                 stage.assignment = assignment
                 stage.imported_stage_number = imported.stage_number
                 stage.imported_stage_name = imported.stage_name
@@ -3424,8 +3440,8 @@ class ProjectController(QObject):
                 stage.scoring.competitor_place = imported.competitor_place
                 stage.scoring.classification = imported.classification
                 stage.scoring.division = imported.division
-                stage.scoring.penalties = max(0.0, float(imported.manual_penalties))
-                stage.scoring.penalty_counts = dict(imported.penalty_counts)
+                stage.scoring.penalties = max(0.0, float(stage_import.manual_penalties))
+                stage.scoring.penalty_counts = dict(stage_import.penalty_counts)
         if created:
             self.select_stage(created[0].id)
             self.set_global_settings_primary(created[0].id)
@@ -3479,6 +3495,7 @@ class ProjectController(QObject):
                 for item in import_practiscore_competitor_stages(
                     source_path, scoring.match_type, scoring.competitor_name,
                     scoring.competitor_place, self._practiscore_source_name,
+                    allow_missing_stage_times=True,
                 )
                 if item.imported_stage.stage_number == stage_number
             ),
@@ -3537,6 +3554,7 @@ class ProjectController(QObject):
             scoring.competitor_name,
             scoring.competitor_place,
             self._practiscore_source_name,
+            allow_missing_stage_times=True,
         )
         candidates = [candidate_from_imported_stage(item.imported_stage) for item in official_imports]
         imports_by_number = {item.imported_stage.stage_number: item.imported_stage for item in official_imports}

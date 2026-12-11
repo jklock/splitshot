@@ -454,8 +454,15 @@ def import_practiscore_competitor_stages(
     competitor_name: str,
     competitor_place: int | None = None,
     source_name: str | None = None,
+    *,
+    allow_missing_stage_times: bool = False,
 ) -> list[PractiScoreStageImport]:
-    """Return every official stage result for one competitor in stable stage order."""
+    """Return usable official stage results for one competitor in stable stage order.
+
+    Batch video imports may intentionally cover only a subset of an official
+    match.  In that mode, an official stage without a recorded time is not a
+    candidate and must not prevent the captured stages from being matched.
+    """
     options = describe_practiscore_file(path, source_name=source_name)
     normalized = normalize_match_type(match_type)
     if options.match_type != normalized:
@@ -474,7 +481,8 @@ def import_practiscore_competitor_stages(
                 )
             )
         except ValueError as error:
-            if "No stage" not in str(error):
+            missing_time = "Time is missing from the PractiScore export." in str(error)
+            if "No stage" not in str(error) and not (allow_missing_stage_times and missing_time):
                 raise
     return imports
 
