@@ -448,6 +448,45 @@ def import_practiscore_stage(
     )
 
 
+def import_practiscore_competitor_stages(
+    path: str | Path,
+    match_type: str,
+    competitor_name: str,
+    competitor_place: int | None = None,
+    source_name: str | None = None,
+    *,
+    allow_missing_stage_times: bool = False,
+) -> list[PractiScoreStageImport]:
+    """Return usable official stage results for one competitor in stable stage order.
+
+    Batch video imports may intentionally cover only a subset of an official
+    match.  In that mode, an official stage without a recorded time is not a
+    candidate and must not prevent the captured stages from being matched.
+    """
+    options = describe_practiscore_file(path, source_name=source_name)
+    normalized = normalize_match_type(match_type)
+    if options.match_type != normalized:
+        raise ValueError("PractiScore match type does not match the selected source.")
+    imports: list[PractiScoreStageImport] = []
+    for stage_number in options.stage_numbers:
+        try:
+            imports.append(
+                import_practiscore_stage(
+                    path,
+                    match_type=normalized,
+                    stage_number=stage_number,
+                    competitor_name=competitor_name,
+                    competitor_place=competitor_place,
+                    source_name=source_name,
+                )
+            )
+        except ValueError as error:
+            missing_time = "Time is missing from the PractiScore export." in str(error)
+            if "No stage" not in str(error) and not (allow_missing_stage_times and missing_time):
+                raise
+    return imports
+
+
 def _import_idpa(
     path: Path,
     source_name: str,

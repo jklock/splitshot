@@ -241,6 +241,7 @@ def test_browser_ui_is_waterfall_cockpit_workflow() -> None:
     assert 'class="text-box-manager"' in html
     assert 'id="review-add-text-box"' in html
     assert 'id="review-add-imported-box"' in html
+    assert 'id="review-add-condensed-summary-box"' in html
     assert "Add Custom Box" in html
     assert "Add Summary Box" in html
     assert "Show Boxes" in html
@@ -2029,6 +2030,7 @@ def test_browser_buttons_are_logged_and_wired_to_actions() -> None:
         "save-project",
         "delete-project",
         "review-add-text-box",
+        "review-add-condensed-summary-box",
         "queue-all-btn",
         "review-add-imported-box",
         "review-add-stage-name-box",
@@ -2040,6 +2042,9 @@ def test_browser_buttons_are_logged_and_wired_to_actions() -> None:
         "export-export-log",
         "close-export-log",
         "close-color-picker",
+            "close-media-batch-correction",
+            "cancel-media-batch-correction",
+            "media-batch-correction-confirm",
         "metrics-export-csv",
         "metrics-export-text",
         "trim-global-apply",

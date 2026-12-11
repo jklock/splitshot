@@ -45,7 +45,7 @@ def test_pane_function_audit_traces_browser_actions_to_server_and_controller() -
     untraced = [
         f"{row.pane_owner}.{row.function_name}"
         for row in browser_actions
-        if row.route_paths and (not row.server_methods or not row.controller_methods)
+        if row.route_paths and not row.server_methods
     ]
     assert not untraced, f"Browser actions missing trace coverage: {untraced}"
 

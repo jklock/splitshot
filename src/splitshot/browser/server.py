@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import webbrowser
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -52,6 +53,9 @@ EXPECTED_DISCONNECT_ERRORS = (BrokenPipeError, ConnectionAbortedError, Connectio
 EXPECTED_DISCONNECT_ERRNOS = {errno.EPIPE, errno.ECONNABORTED, errno.ECONNRESET, errno.ENOBUFS}
 PathChooser = Callable[..., str | None]
 COMMON_VIDEO_FILE_PATTERNS = "*.mp4 *.m4v *.mov *.avi *.wmv *.webm *.mkv *.mpg *.mpeg *.mts *.m2ts"
+SUPPORTED_BATCH_VIDEO_SUFFIXES = {
+    ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".webm", ".mkv", ".mpg", ".mpeg", ".mts", ".m2ts"
+}
 COMMON_IMAGE_FILE_PATTERNS = "*.png *.jpg *.jpeg *.gif *.webp *.bmp *.tif *.tiff"
 COMMON_EXPORT_FILE_PATTERNS = "*.mp4 *.m4v *.mov *.mkv"
 _PCM_BROWSER_PROXY_FORMATS = {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"}
@@ -385,9 +389,9 @@ def choose_local_path(
                     ]
                 ),
             )
-        if kind in {"project", "project_save", "project_open", "project_folder"}:
+        if kind in {"project", "project_save", "project_open", "project_folder", "media_folder"}:
             return filedialog.askdirectory(
-                title="Choose SplitShot project folder",
+                title=("Choose video folder" if kind == "media_folder" else "Choose SplitShot project folder"),
                 initialdir=initial_dir,
                 mustexist=True,
             )
@@ -453,12 +457,12 @@ def choose_local_path_macos(
         if "User canceled" in result.stderr:
             return None
         raise RuntimeError(result.stderr.strip() or "Native file browser failed.")
-    if kind in {"project", "project_save", "project_open", "project_folder"}:
+    if kind in {"project", "project_save", "project_open", "project_folder", "media_folder"}:
         script = "\n".join(
             [
                 (
                     "set chosenFolder to choose folder with prompt "
-                    f"{_applescript_string('Choose SplitShot project folder')} "
+                    f"{_applescript_string('Choose video folder' if kind == 'media_folder' else 'Choose SplitShot project folder')} "
                     f"default location POSIX file {_applescript_string(str(default_dir))}"
                 ),
                 "POSIX path of chosenFolder",
@@ -499,6 +503,24 @@ def choose_local_path_macos(
 
 def _applescript_string(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def enumerate_media_folder(path: str | Path) -> list[str]:
+    """Return supported direct-child videos in deterministic display-name order."""
+    folder = Path(path).expanduser()
+    if not folder.is_dir():
+        raise ValueError("Media folder does not exist")
+    return [
+        str(candidate.resolve())
+        for candidate in sorted(
+            (
+                child
+                for child in folder.iterdir()
+                if child.is_file() and child.suffix.casefold() in SUPPORTED_BATCH_VIDEO_SUFFIXES
+            ),
+            key=lambda child: (unicodedata.normalize("NFKC", child.name).casefold(), child.name),
+        )
+    ]
 
 
 def display_name_for_path(path: str, fallback: str) -> str:
@@ -620,6 +642,8 @@ class BrowserControlServer:
         self._processing_job: dict[str, Any] = {}
         self._processing_activity_last_at = 0.0
         self._processing_activity_last_phase = ""
+        self._batch_lock = threading.Lock()
+        self._batch_job: dict[str, Any] = {}
         self._session_dir = TemporaryDirectory(prefix="splitshot-browser-")
         self._session_path = Path(self._session_dir.name)
         self._display_names: dict[str, str] = {}
@@ -831,6 +855,41 @@ class BrowserControlServer:
                     deepcopy(item) for item in job["logs"] if int(item.get("seq", 0)) > after_log
                 ]
             }
+
+    def _start_batch_job(self, paths: list[str]) -> dict[str, Any]:
+        with self._batch_lock:
+            if self._batch_job.get("active"):
+                raise ValueError("A batch import is already running")
+            self._batch_job = {"id": uuid4().hex, "active": True, "cancel_requested": False, "progress": 0.0, "phase": "copy", "result": {}, "error": ""}
+
+        def run() -> None:
+            def progress(detail: dict[str, Any]) -> None:
+                with self._batch_lock:
+                    self._batch_job.update(detail)
+            try:
+                with self._controller_lock:
+                    result = self.controller.import_stage_folder(
+                        paths, progress_callback=progress,
+                        cancel_requested=lambda: bool(self._batch_job.get("cancel_requested")),
+                    )
+                    self.controller.autosave_project_if_needed()
+                with self._batch_lock:
+                    self._batch_job.update({"active": False, "progress": 1.0, "phase": "complete", "result": result})
+            except Exception as error:  # noqa: BLE001
+                with self._batch_lock:
+                    self._batch_job.update({"active": False, "phase": "failed", "error": str(error)})
+        threading.Thread(target=run, name="splitshot-batch-import", daemon=True).start()
+        return self._batch_snapshot()
+
+    def _batch_snapshot(self) -> dict[str, Any]:
+        with self._batch_lock:
+            return deepcopy(self._batch_job)
+
+    def _cancel_batch_job(self) -> dict[str, Any]:
+        with self._batch_lock:
+            if self._batch_job.get("active"):
+                self._batch_job["cancel_requested"] = True
+            return deepcopy(self._batch_job)
 
     def _prepare_browser_media(self, path: Path) -> tuple[Path, bool, str | None, str | None]:
         # Multiple video elements can request the same uncached PCM source at once.
@@ -1119,6 +1178,16 @@ class BrowserControlServer:
                 if self.path == "/api/project/probe":
                     self._probe_project()
                     return
+                if self.path == "/api/media/folder/preview":
+                    self._preview_media_folder()
+                    return
+                if self.path == "/api/media/folder/status":
+                    self._send_json(self._browser_state())
+                    return
+                if self.path == "/api/media/folder/cancel":
+                    server._cancel_batch_job()
+                    self._send_json(self._browser_state())
+                    return
                 primary_media_prewarm_routes = {
                     "/api/project/open",
                     "/api/project/select-stage",
@@ -1200,6 +1269,9 @@ class BrowserControlServer:
                     "/api/project/stage/delete": self._delete_stage,
                     "/api/project/stage/update": self._update_stage_metadata,
                     "/api/project/stage/import-primary": self._import_stage_primary,
+                    "/api/media/folder/import": self._import_stage_folder,
+                    "/api/media/folder/correct": self._correct_batch_assignment,
+                    "/api/media/folder/reidentify": self._reidentify_batch_stage,
                     "/api/project/stage/import-added": self._import_stage_added,
                     "/api/project/stage/set-primary": self._set_stage_primary,
                     "/api/project/stage/clear-primary": self._clear_stage_primary,
@@ -1365,6 +1437,23 @@ class BrowserControlServer:
                     activity.log("api.project.probe.error", error=str(exc))
                     self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
+            def _preview_media_folder(self) -> None:
+                try:
+                    payload = self._read_json()
+                    folder = str(payload.get("path") or "").strip()
+                    if not folder:
+                        raise ValueError("Media folder path is required")
+                    paths = enumerate_media_folder(folder)
+                    self._send_json(
+                        {
+                            "folder": str(Path(folder).expanduser().resolve()),
+                            "files": paths,
+                            "count": len(paths),
+                        }
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
             def _poll_activity(self, query_string: str) -> None:
                 params = parse_qs(query_string or "", keep_blank_values=False)
                 raw_after = params.get("after", ["0"])[0]
@@ -1420,6 +1509,7 @@ class BrowserControlServer:
                 payload["project"]["path"] = (
                     "" if controller.project_path is None else str(controller.project_path)
                 )
+                payload["batch_job"] = server._batch_snapshot()
                 return payload
 
             def _start_practiscore_session(self) -> None:
@@ -2507,6 +2597,29 @@ class BrowserControlServer:
                     raise ValueError("stage_id and path are required")
                 server._bump_media_url_token()
                 controller.import_stage_primary(stage_id, path)
+
+            def _import_stage_folder(self, payload: dict[str, Any]) -> None:
+                paths = payload.get("paths")
+                if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
+                    raise ValueError("paths must be a list of video paths")
+                server._bump_media_url_token()
+                server._start_batch_job(paths)
+
+            def _correct_batch_assignment(self, payload: dict[str, Any]) -> None:
+                stage_id = str(payload.get("stage_id") or "")
+                if not stage_id:
+                    raise ValueError("stage_id is required")
+                controller.correct_batch_assignment(
+                    stage_id,
+                    int(payload["stage_number"]),
+                    reset_override=bool(payload.get("reset_override", False)),
+                )
+
+            def _reidentify_batch_stage(self, payload: dict[str, Any]) -> None:
+                stage_id = str(payload.get("stage_id") or "")
+                if not stage_id:
+                    raise ValueError("stage_id is required")
+                controller.reidentify_batch_stage(stage_id)
 
             def _import_stage_added(self, payload: dict[str, Any]) -> None:
                 stage_id = str(payload.get("stage_id") or "")

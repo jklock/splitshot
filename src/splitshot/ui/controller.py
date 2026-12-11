@@ -25,6 +25,10 @@ from splitshot.analysis.detection import (
     analyze_video_audio,
     timing_change_proposals_from_review_suggestions,
 )
+from splitshot.analysis.stage_assignment import (
+    assign_stages,
+    candidate_from_imported_stage,
+)
 from splitshot.analysis.sync import compute_sync_offset
 from splitshot.config import (
     APPLICATION_DEFAULTS_SCHEMA_VERSION,
@@ -71,6 +75,7 @@ from splitshot.domain.models import (
     ShotSource,
     TimingChangeProposal,
     TimingEvent,
+    TimingEvidence,
     UIState,
     VideoAsset,
     _combined_export_settings_from_dict,
@@ -123,6 +128,7 @@ from splitshot.scoring.practiscore import (
     _normalize_name,
     default_ruleset_for_match_type,
     describe_practiscore_file,
+    import_practiscore_competitor_stages,
     normalize_match_type,
 )
 from splitshot.scoring.practiscore_sync_normalize import normalize_downloaded_practiscore_artifact
@@ -1428,6 +1434,20 @@ class ProjectController(QObject):
         self.project.excluded_imported_stage_numbers = []
         self._rebuild_stages_from_practiscore_source(path, source_name)
         self._import_practiscore_source_for_all_stages(path, source_name)
+
+    def prepare_practiscore_batch_import(self, path: str, source_name: str | None = None) -> None:
+        """Stage a source for timing-based batch assignment without creating official stages.
+
+        A folder may contain only a subset of the videos recorded at a match.
+        Creating every official stage first would make those placeholders part of
+        the batch and can force normalization of stages that have no result.
+        """
+        path = self._stage_practiscore_source_path(path, source_name=source_name)
+        self._set_practiscore_source(path, source_name)
+        self.project.scoring.enabled = True
+        self.project.touch()
+        self.project_changed.emit()
+        self._set_status("Prepared PractiScore results for batch stage assignment.")
 
     def _rebuild_stages_from_practiscore_source(
         self, path: str, source_name: str | None = None
@@ -3336,6 +3356,261 @@ class ProjectController(QObject):
         self.project.touch()
         self.project_changed.emit()
         self._set_status(f"Imported primary media for stage {stage.label}.")
+
+    def import_stage_folder(
+        self,
+        paths: list[str],
+        *,
+        progress_callback: Callable[[dict[str, Any]], None] | None = None,
+        cancel_requested: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        """Create, analyze, and globally assign one independent stage per video path."""
+        if self.project_path is None:
+            raise ValueError("Open a project before importing a stage folder.")
+        source_path = self._practiscore_source_path
+        scoring = self.project.scoring
+        if source_path is None or not scoring.match_type or not scoring.competitor_name.strip():
+            raise ValueError("Import PractiScore results and select a competitor before importing a stage folder.")
+        ordered_paths = sorted(dict.fromkeys(paths), key=lambda item: Path(item).name.casefold())
+        if not ordered_paths:
+            raise ValueError("No supported videos found in the selected folder.")
+        official_imports = import_practiscore_competitor_stages(
+            source_path,
+            scoring.match_type,
+            scoring.competitor_name,
+            scoring.competitor_place,
+            self._practiscore_source_name,
+            allow_missing_stage_times=True,
+        )
+        candidates = [candidate_from_imported_stage(item.imported_stage) for item in official_imports]
+        if not candidates:
+            raise ValueError("No official PractiScore stages were found for the selected competitor.")
+        created: list[ProjectStage] = []
+        failures: list[dict[str, str]] = []
+        for index, path in enumerate(ordered_paths, start=1):
+            if cancel_requested is not None and cancel_requested():
+                break
+            try:
+                if progress_callback is not None:
+                    progress_callback(
+                        {
+                            "phase": "import",
+                            "stage_index": index - 1,
+                            "stage_count": len(ordered_paths),
+                            "stage_label": Path(path).name,
+                            "progress": (index - 1) / len(ordered_paths),
+                        }
+                    )
+                stage = self.create_stage(Path(path).stem)
+                self.import_stage_primary(stage.id, path)
+                self.select_stage(stage.id)
+                self.analyze_primary()
+                self._sync_project_to_active_stage()
+                created.append(stage)
+                if progress_callback is not None:
+                    progress_callback({"phase": "shotml", "stage_index": index, "stage_count": len(ordered_paths), "stage_label": stage.label, "progress": index / len(ordered_paths)})
+            except Exception as error:  # noqa: BLE001
+                failures.append({"path": path, "error": str(error)})
+        evidence: list[TimingEvidence] = []
+        stages_by_path: dict[str, ProjectStage] = {}
+        for stage in created:
+            shots = stage.analysis.shots
+            if not shots:
+                failures.append({"path": stage.primary_media.path, "error": "No ShotML timing evidence found."})
+                continue
+            observed_ms = max(int(shot.time_ms) for shot in shots) - int(stage.analysis.beep_time_ms_primary or 0)
+            confidences = [shot.confidence for shot in shots if shot.confidence is not None]
+            evidence.append(TimingEvidence(source_path=stage.primary_media.path, observed_ms=max(0, observed_ms), detector_quality=(sum(confidences) / len(confidences) if confidences else 0.0)))
+            stages_by_path[stage.primary_media.path] = stage
+        summary = assign_stages(evidence, candidates) if evidence else None
+        imports_by_number = {item.imported_stage.stage_number: item for item in official_imports}
+        if summary is not None:
+            for assignment in summary.assignments:
+                stage = stages_by_path[assignment.timing_evidence.source_path]
+                stage_import = imports_by_number[assignment.stage_number]
+                imported = stage_import.imported_stage
+                stage.assignment = assignment
+                stage.imported_stage_number = imported.stage_number
+                stage.imported_stage_name = imported.stage_name
+                stage.label = imported.stage_name or f"Stage {imported.stage_number}"
+                stage.scoring.imported_stage = deepcopy(imported)
+                stage.scoring.stage_number = imported.stage_number
+                stage.scoring.match_type = imported.match_type
+                stage.scoring.competitor_name = imported.competitor_name
+                stage.scoring.competitor_place = imported.competitor_place
+                stage.scoring.classification = imported.classification
+                stage.scoring.division = imported.division
+                stage.scoring.penalties = max(0.0, float(stage_import.manual_penalties))
+                stage.scoring.penalty_counts = dict(stage_import.penalty_counts)
+        if created:
+            self.select_stage(created[0].id)
+            self.set_global_settings_primary(created[0].id)
+            self.add_all_stages_to_queue()
+        self.project.touch()
+        self.project_changed.emit()
+        result = {
+            "stage_ids": [stage.id for stage in created],
+            "failures": failures,
+            "assignments": [] if summary is None else [asdict(item) for item in summary.assignments],
+            "missing_stage_numbers": [] if summary is None else summary.missing_stage_numbers,
+            "repeated_stage_numbers": [] if summary is None else summary.repeated_stage_numbers,
+            "cancelled": len(created) < len(ordered_paths) and not failures,
+        }
+        result["rows"] = self._batch_result_rows(created)
+        self.project.batch_import_result = deepcopy(result)
+        self._set_status(f"Imported and assigned {len(created)} stage video(s).")
+        return result
+
+    def _batch_result_rows(self, stages: list[ProjectStage] | None = None) -> list[dict[str, Any]]:
+        targets = stages if stages is not None else self.project.stages
+        return [
+            {
+                "stage_id": stage.id,
+                "source_filename": Path(stage.primary_media.path).name,
+                "stage_number": stage.assignment.stage_number if stage.assignment else stage.scoring.stage_number,
+                "stage_name": stage.assignment.stage_name if stage.assignment else stage.label,
+                "observed_ms": stage.assignment.observed_ms if stage.assignment else None,
+                "official_seconds": stage.assignment.official_seconds if stage.assignment else None,
+                "confidence": stage.assignment.confidence if stage.assignment else None,
+                "assignment_reason": stage.assignment.assignment_reason if stage.assignment else "",
+                "override_flag": bool(stage.assignment and stage.assignment.override_flag),
+            }
+            for stage in targets
+            if stage.primary_media.path and stage.assignment is not None
+        ]
+
+    def correct_batch_assignment(self, stage_id: str, stage_number: int, *, reset_override: bool = False) -> None:
+        stage = self._stage_by_id(stage_id)
+        if stage is None or stage.assignment is None:
+            raise ValueError("Stage assignment not found")
+        if stage.assignment.override_flag and not reset_override:
+            return
+        source_path = self._practiscore_source_path
+        scoring = self.project.scoring
+        if source_path is None:
+            raise ValueError("PractiScore source is required")
+        imported = next(
+            (
+                item.imported_stage
+                for item in import_practiscore_competitor_stages(
+                    source_path, scoring.match_type, scoring.competitor_name,
+                    scoring.competitor_place, self._practiscore_source_name,
+                    allow_missing_stage_times=True,
+                )
+                if item.imported_stage.stage_number == stage_number
+            ),
+            None,
+        )
+        if imported is None:
+            raise ValueError("Selected official stage was not found")
+        stage.assignment.stage_number = imported.stage_number
+        stage.assignment.stage_name = imported.stage_name
+        stage.assignment.official_seconds = float(imported.raw_seconds or imported.final_time or 0.0)
+        stage.assignment.absolute_delta_seconds = abs(
+            stage.assignment.observed_ms / 1000.0 - stage.assignment.official_seconds
+        )
+        stage.assignment.assignment_reason = "manual" if not reset_override else "automatic"
+        stage.assignment.override_flag = not reset_override
+        stage.imported_stage_number = imported.stage_number
+        stage.imported_stage_name = imported.stage_name
+        stage.label = imported.stage_name or f"Stage {imported.stage_number}"
+        stage.scoring.imported_stage = deepcopy(imported)
+        stage.scoring.stage_number = imported.stage_number
+        self.project.batch_import_result["rows"] = self._batch_result_rows()
+        self.project.batch_import_result["repeated_stage_numbers"] = sorted(
+            number for number in {
+                row["stage_number"] for row in self.project.batch_import_result["rows"]
+            } if sum(row["stage_number"] == number for row in self.project.batch_import_result["rows"]) > 1
+        )
+        self.project.touch()
+        self.project_changed.emit()
+
+    def reidentify_batch_stage(self, stage_id: str) -> None:
+        """Re-run ShotML for one batch stage and refresh automatic assignments.
+
+        A manual assignment is intentionally left alone; the separate correction
+        action is the explicit way to reset that override.
+        """
+        stage = self._stage_by_id(stage_id)
+        if stage is None or stage.assignment is None:
+            raise ValueError("Stage assignment not found")
+        if stage.assignment.override_flag:
+            raise ValueError("Reset the manual assignment before re-identifying this stage")
+        source_path = self._practiscore_source_path
+        scoring = self.project.scoring
+        if source_path is None:
+            raise ValueError("PractiScore source is required")
+
+        previous_active_stage_id = self.project.active_stage_id
+        self.select_stage(stage_id)
+        self.analyze_primary()
+        self._sync_project_to_active_stage()
+        if previous_active_stage_id and previous_active_stage_id != stage_id:
+            self.select_stage(previous_active_stage_id)
+
+        official_imports = import_practiscore_competitor_stages(
+            source_path,
+            scoring.match_type,
+            scoring.competitor_name,
+            scoring.competitor_place,
+            self._practiscore_source_name,
+            allow_missing_stage_times=True,
+        )
+        candidates = [candidate_from_imported_stage(item.imported_stage) for item in official_imports]
+        imports_by_number = {item.imported_stage.stage_number: item.imported_stage for item in official_imports}
+        batch_ids = set(self.project.batch_import_result.get("stage_ids", []))
+        batch_stages = [item for item in self.project.stages if item.id in batch_ids]
+        manual_stage_numbers = {
+            item.assignment.stage_number
+            for item in batch_stages
+            if item.assignment is not None and item.assignment.override_flag
+        }
+        automatic_stages = [
+            item for item in batch_stages
+            if item.assignment is not None and not item.assignment.override_flag and item.primary_media.path
+        ]
+        available_candidates = [item for item in candidates if item.stage_number not in manual_stage_numbers]
+        evidence: list[TimingEvidence] = []
+        stages_by_path: dict[str, ProjectStage] = {}
+        for item in automatic_stages:
+            shots = item.analysis.shots
+            if not shots:
+                continue
+            confidences = [shot.confidence for shot in shots if shot.confidence is not None]
+            evidence.append(
+                TimingEvidence(
+                    source_path=item.primary_media.path,
+                    observed_ms=max(int(shot.time_ms) for shot in shots)
+                    - int(item.analysis.beep_time_ms_primary or 0),
+                    detector_quality=(sum(confidences) / len(confidences) if confidences else 0.0),
+                )
+            )
+            stages_by_path[item.primary_media.path] = item
+        if evidence and available_candidates:
+            summary = assign_stages(evidence, available_candidates)
+            for assignment in summary.assignments:
+                target = stages_by_path[assignment.timing_evidence.source_path]
+                imported = imports_by_number[assignment.stage_number]
+                target.assignment = assignment
+                target.imported_stage_number = imported.stage_number
+                target.imported_stage_name = imported.stage_name
+                target.label = imported.stage_name or f"Stage {imported.stage_number}"
+                target.scoring.imported_stage = deepcopy(imported)
+                target.scoring.stage_number = imported.stage_number
+
+        rows = self._batch_result_rows(batch_stages)
+        assigned_numbers = {row["stage_number"] for row in rows}
+        self.project.batch_import_result["rows"] = rows
+        self.project.batch_import_result["missing_stage_numbers"] = sorted(
+            item.stage_number for item in candidates if item.stage_number not in assigned_numbers
+        )
+        self.project.batch_import_result["repeated_stage_numbers"] = sorted(
+            number for number in assigned_numbers
+            if sum(row["stage_number"] == number for row in rows) > 1
+        )
+        self.project.touch()
+        self.project_changed.emit()
+        self._set_status(f"Re-identified and reassigned {stage.label}.")
 
     def import_stage_added(self, stage_id: str, path: str) -> None:
         stage = self._stage_by_id(stage_id)

@@ -9,8 +9,34 @@ from splitshot.domain.models import (
     MergeLayout,
     OverlayTextBox,
     VideoAsset,
+    OverlaySettings,
+    Project,
+    project_from_dict,
+    project_to_dict,
 )
 from splitshot.ui.controller import ProjectController
+
+
+def test_condensed_summary_box_round_trips_with_line_configuration() -> None:
+    project = Project(
+        overlay=OverlaySettings(
+            text_boxes=[
+                OverlayTextBox(
+                    source="condensed_summary",
+                    show_table_lines=False,
+                    table_line_color="#112233",
+                    table_line_width=3,
+                )
+            ]
+        )
+    )
+
+    box = project_from_dict(project_to_dict(project)).overlay.text_boxes[0]
+
+    assert box.source == "condensed_summary"
+    assert box.show_table_lines is False
+    assert box.table_line_color == "#112233"
+    assert box.table_line_width == 3
 
 
 def _assert_saved_current_settings(controller: ProjectController, intro_path: str) -> None:
