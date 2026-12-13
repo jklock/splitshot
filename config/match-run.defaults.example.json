@@ -1,0 +1,20 @@
+{
+  "settings_template": "My Match Default",
+  "practiscore_context": {
+    "match_type": "uspsa",
+    "competitor_name": "",
+    "competitor_place": null
+  },
+  "settings_defaults": {
+    "overlay_position": "bottom",
+    "merge_layout": "pip",
+    "pip_size": "35%",
+    "export_quality": "high",
+    "export_preset": "source",
+    "export_video_codec": "h264",
+    "export_audio_codec": "aac",
+    "export_two_pass": false,
+    "export_ffmpeg_preset": "medium",
+    "detection_threshold": 0.35
+  }
+}

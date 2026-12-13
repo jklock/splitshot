@@ -16,6 +16,16 @@ def _open_test_page(playwright, server: BrowserControlServer):
     return browser, page
 
 
+def _upload_media(page, input_selector: str, media_path: Path, endpoint: str) -> None:
+    with page.expect_response(
+        lambda response: response.request.method == "POST" and response.url.endswith(endpoint),
+        timeout=90_000,
+    ) as response_info:
+        page.locator(input_selector).set_input_files(str(media_path))
+    response = response_info.value
+    assert response.ok, response.text()
+
+
 def _ensure_project_with_primary_and_merge(
     page, primary_path: Path, merge_path: Path, project_name: str
 ) -> None:
@@ -25,13 +35,15 @@ def _ensure_project_with_primary_and_merge(
         page.wait_for_function("() => Boolean(state?.project?.path)")
 
     if not page.evaluate("Boolean(state?.project?.primary_video?.path)"):
-        page.locator("#primary-file-input").set_input_files(str(primary_path))
-        page.wait_for_function("() => Boolean(state?.project?.primary_video?.path)")
+        _upload_media(page, "#primary-file-input", primary_path, "/api/files/primary")
+        page.wait_for_function("() => Boolean(state?.project?.primary_video?.path)", timeout=5_000)
 
     merge_count = page.evaluate("() => (state?.project?.merge_sources || []).length")
     if merge_count == 0:
-        page.locator("#merge-media-input").set_input_files(str(merge_path))
-        page.wait_for_function("() => (state?.project?.merge_sources || []).length > 0")
+        _upload_media(page, "#merge-media-input", merge_path, "/api/files/merge")
+        page.wait_for_function(
+            "() => (state?.project?.merge_sources || []).length > 0", timeout=5_000
+        )
 
 
 def test_compose_pane_renders_merge_sources(synthetic_video_factory) -> None:

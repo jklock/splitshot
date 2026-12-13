@@ -25,26 +25,38 @@ jobs:
         run: brew install ffmpeg
       - name: Install dependencies
         run: uv sync --frozen --extra dev
-      - name: Install source-test browser
-        run: uv run python -m playwright install chromium firefox webkit
       - name: Runtime check
         run: uv run splitshot --check
       - name: Run tests
-        id: run_tests
-        continue-on-error: true
-        run: uv run python scripts/testing/run_test_suite.py --mode all-together --format table --raw-output artifacts/test-run.raw.txt --json-output artifacts/test-run.json
-      - name: Print raw output on failure
-        if: steps.run_tests.outcome == 'failure'
-        run: python -c "from pathlib import Path; print(Path('artifacts/test-run.raw.txt').read_text(encoding='utf-8'))"
-      - name: Upload test artifacts
-        if: always()
-        uses: actions/upload-artifact@v7
+        run: uv run pytest --ignore=tests/browser -q
+
+  macos-browser-tests:
+    name: macos-browser-tests (${{ matrix.shard }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
-          name: test-results-macos
-          path: artifacts/
-      - name: Fail when tests fail
-        if: steps.run_tests.outcome == 'failure'
-        run: exit 1
+          python-version: "3.12"
+      - name: Install uv
+        run: python -m pip install --upgrade uv
+      - name: Install FFmpeg
+        run: brew install ffmpeg
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev
+      - name: Install source-test browsers
+        run: uv run python -m playwright install chromium firefox webkit
+      - name: Run browser shard
+        run: |
+          shard_files="$(find tests/browser -maxdepth 1 -type f -name 'test_*.py' -print | sort | awk 'NR % 3 == ${{ matrix.shard }}')"
+          uv run pytest -q ${shard_files}
 
   macos-electron-package:
     if: github.event_name != 'pull_request'

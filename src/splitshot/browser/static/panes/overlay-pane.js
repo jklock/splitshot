@@ -566,6 +566,42 @@ export function createOverlayPane({
     };
   }
 
+  function condensedSummaryRows(textValue) {
+    const lines = String(textValue || "").split("\n");
+    return {
+      header: lines.shift() || "",
+      rows: lines.map((line) => {
+        const separator = line.lastIndexOf(" ");
+        return separator > 0
+          ? { label: line.slice(0, separator), value: line.slice(separator + 1) }
+          : { label: line, value: "" };
+      }),
+    };
+  }
+
+  function applyCondensedSummaryPreview(badge, box, textValue) {
+    const summary = condensedSummaryRows(textValue);
+    badge.classList.add("condensed-summary-badge");
+    badge.textContent = "";
+    const header = documentObject.createElement("strong");
+    header.className = "condensed-summary-header";
+    header.textContent = summary.header;
+    badge.appendChild(header);
+    summary.rows.forEach(({ label, value }) => {
+      const row = documentObject.createElement("span");
+      row.className = "condensed-summary-row";
+      const labelNode = documentObject.createElement("span");
+      labelNode.textContent = label;
+      const valueNode = documentObject.createElement("span");
+      valueNode.textContent = value;
+      row.append(labelNode, valueNode);
+      badge.appendChild(row);
+    });
+    badge.classList.toggle("condensed-summary-lines", Boolean(box.show_table_lines));
+    badge.style.setProperty("--condensed-summary-line-color", box.table_line_color || "#ffffff");
+    badge.style.setProperty("--condensed-summary-line-width", `${Math.max(1, Number(box.table_line_width || 1))}px`);
+  }
+
   function overlayStackBadges(overlay) {
     if (!(overlay instanceof HTMLElement)) return [];
     return [...overlay.querySelectorAll(".overlay-badge")].filter(
@@ -646,6 +682,9 @@ export function createOverlayPane({
         background_color: box.background_color,
         text_color: box.text_color,
         opacity: box.opacity,
+        show_table_lines: box.show_table_lines,
+        table_line_color: box.table_line_color,
+        table_line_width: box.table_line_width,
       })),
     });
   }
@@ -743,6 +782,9 @@ export function createOverlayPane({
       customBadge.style.fontSize = `${Math.max(8, Number(box.font_size || 14)) * overlayScale}px`;
       customBadge.style.fontWeight = box.font_bold ? "700" : "400";
       customBadge.style.fontStyle = box.font_italic ? "italic" : "normal";
+      if (box.source === "condensed_summary") {
+        applyCondensedSummaryPreview(customBadge, box, textValue);
+      }
       customBadge.dataset.textBoxDrag = "true";
       customBadge.dataset.textBoxId = box.id;
       customBadge.dataset.textBoxLabel = overlayTextBoxLabel(box, index);

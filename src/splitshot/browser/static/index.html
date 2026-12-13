@@ -228,10 +228,11 @@
                 <div class="section-header sub-section-header">
                   <h3>Review Text Boxes</h3>
                 </div>
-                <div class="button-grid three-up review-text-box-actions">
+                <div class="button-grid review-text-box-actions">
                   <button id="review-add-text-box" type="button">Add Custom Box</button>
                   <button id="review-add-imported-box" type="button">Add Summary Box</button>
                   <button id="review-add-stage-name-box" type="button">Add Stage Name</button>
+                  <button id="review-add-condensed-summary-box" type="button">Add Condensed Summary</button>
                 </div>
                 <div id="review-text-box-list" class="text-box-list" aria-label="Review text boxes"></div>
               </section>
@@ -1355,6 +1356,28 @@
           <strong id="export-log-completion-status" class="export-log-completion-status" hidden></strong>
           <button id="export-export-log" type="button">Save Log</button>
         </div>
+      </section>
+    </div>
+
+    <div id="media-batch-correction-modal" class="modal" hidden>
+      <div class="modal-backdrop" data-close-media-batch-correction="true"></div>
+      <section class="modal-dialog media-batch-correction-dialog" role="dialog" aria-modal="true" aria-labelledby="media-batch-correction-title">
+        <div class="modal-header">
+          <div>
+            <h2 id="media-batch-correction-title">Correct Stage Assignment</h2>
+            <p id="media-batch-correction-summary"></p>
+          </div>
+          <button id="close-media-batch-correction" type="button" data-close-media-batch-correction="true">Close</button>
+        </div>
+        <form id="media-batch-correction-form" class="control-grid">
+          <label>Official stage number
+            <input id="media-batch-correction-stage-number" type="number" min="1" step="1" required />
+          </label>
+          <div class="modal-actions">
+            <button id="cancel-media-batch-correction" type="button" data-close-media-batch-correction="true">Cancel</button>
+            <button id="media-batch-correction-confirm" class="btn-primary" type="submit">Apply Assignment</button>
+          </div>
+        </form>
       </section>
     </div>
 

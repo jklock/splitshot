@@ -166,6 +166,16 @@ export function createReviewPane({
   }
 
   function overlayTextBoxDisplayText(box) {
+    if (box.source === "condensed_summary") {
+      const imported = currentState()?.scoring_summary?.imported_stage || {};
+      const metrics = currentState()?.metrics || {};
+      const stageTime = metrics.raw_time_ms ?? currentState()?.scoring_summary?.raw_seconds * 1000;
+      const points = imported.match_type === "idpa"
+        ? (imported.score_counts?.["Points Down"] ?? imported.aggregate_points)
+        : imported.aggregate_points;
+      const finalValue = imported.final_time ?? (imported.match_type === "idpa" ? null : imported.hit_factor);
+      return `${String(currentState()?.project?.stage_name_overlay_text || "Stage 1").trim()}\nStage Time ${stageTime == null ? "" : (Number(stageTime) / 1000).toFixed(2)}\nPoints Down ${points ?? ""}\nPenalties ${imported.shot_penalties ?? ""}\nFinal Time ${finalValue == null ? "" : Number(finalValue).toFixed(2)}`;
+    }
     if (box.source === "imported_summary") {
       const summary = currentState()?.scoring_summary || {};
       const imported = summary.imported_stage || {};
@@ -222,7 +232,7 @@ export function createReviewPane({
   function normalizeOverlayTextBox(box = {}, index = 0) {
     const normalizedX = normalizedCoordinateValue(box.x);
     const normalizedY = normalizedCoordinateValue(box.y);
-    const source = ["imported_summary", "stage_name"].includes(box.source)
+    const source = ["imported_summary", "stage_name", "condensed_summary"].includes(box.source)
       ? box.source
       : "manual";
     const validQuadrants = new Set([
@@ -269,6 +279,9 @@ export function createReviewPane({
       font_size: clampNumber(Number(box.font_size || 14), 8, 72),
       font_bold: Boolean(box.font_bold ?? true),
       font_italic: Boolean(box.font_italic ?? false),
+      show_table_lines: Boolean(box.show_table_lines ?? true),
+      table_line_color: normalizeHexColor(box.table_line_color || "#ffffff") || "#ffffff",
+      table_line_width: clampNumber(Number(box.table_line_width || 1), 1, 12),
       order: Number(box.order ?? index),
     };
   }
@@ -366,12 +379,16 @@ export function createReviewPane({
       font_size: currentState()?.project?.overlay?.font_size || 14,
       font_bold: currentState()?.project?.overlay?.font_bold ?? true,
       font_italic: currentState()?.project?.overlay?.font_italic ?? false,
+      show_table_lines: true,
+      table_line_color: "#ffffff",
+      table_line_width: 1,
     });
   }
 
   function overlayTextBoxLabel(box, index) {
     if (box.source === "imported_summary") return `Summary ${index + 1}`;
     if (box.source === "stage_name") return "Stage Name";
+    if (box.source === "condensed_summary") return "Condensed Summary";
     return `Custom Box ${index + 1}`;
   }
 
@@ -416,7 +433,7 @@ export function createReviewPane({
         return box;
       }
       if (field === "source") {
-        box.source = ["imported_summary", "stage_name"].includes(rawValue)
+        box.source = ["imported_summary", "stage_name", "condensed_summary"].includes(rawValue)
           ? rawValue
           : "manual";
         if (box.source === "imported_summary") {
@@ -497,6 +514,9 @@ export function createReviewPane({
         box[field] = Boolean(rawValue);
         return box;
       }
+      if (field === "show_table_lines") { box.show_table_lines = Boolean(rawValue); return box; }
+      if (field === "table_line_color") { box.table_line_color = normalizeHexColor(rawValue) || box.table_line_color; return box; }
+      if (field === "table_line_width") { box.table_line_width = clampNumber(Number(rawValue || 1), 1, 12); return box; }
       return box;
     }, options);
     if (["text", "quadrant", "source", "width", "height", "lock_to_stack"].includes(field)) {
@@ -597,11 +617,19 @@ export function createReviewPane({
           </label>
         </div>
       `
-      : box.source === "stage_name"
+      : box.source === "stage_name" || box.source === "condensed_summary"
       ? `
         <label>Preview
-          <textarea data-text-box-preview rows="2" readonly></textarea>
+          <textarea data-text-box-preview rows="${box.source === "condensed_summary" ? 5 : 2}" readonly></textarea>
         </label>
+        ${box.source === "condensed_summary" ? `
+          <div class="control-grid">
+            <label class="check-row"><input data-text-box-field="show_table_lines" type="checkbox" /> Table lines</label>
+            <label>Line width <input data-text-box-field="table_line_width" type="number" min="1" max="12" step="1" /></label>
+            <label class="color-field"><span class="style-card-label">Line color</span>
+              <span class="color-control-pair"><button data-text-box-field="table_line_color" class="color-swatch-button" data-color-label="Table line color" type="button"></button><input class="color-hex-input" type="text" value="#ffffff" aria-label="Table line color hex value" /></span>
+            </label>
+          </div>` : ""}
       `
       : `
         <label>Box text
@@ -713,6 +741,9 @@ export function createReviewPane({
     syncControlValue(card.querySelector('[data-text-box-field="font_size"]'), box.font_size);
     syncControlChecked(card.querySelector('[data-text-box-field="font_bold"]'), box.font_bold);
     syncControlChecked(card.querySelector('[data-text-box-field="font_italic"]'), box.font_italic);
+    syncControlChecked(card.querySelector('[data-text-box-field="show_table_lines"]'), box.show_table_lines);
+    syncControlValue(card.querySelector('[data-text-box-field="table_line_width"]'), box.table_line_width);
+    syncControlValue(card.querySelector('[data-text-box-field="table_line_color"]'), box.table_line_color);
     const textArea = card.querySelector('[data-text-box-field="text"]');
     if (textArea) {
       textArea.dataset.importedSummaryDefault = box.source === "imported_summary"
@@ -791,6 +822,7 @@ export function createReviewPane({
     });
     bindOverlayColorInput(card.querySelector('[data-text-box-field="background_color"]'));
     bindOverlayColorInput(card.querySelector('[data-text-box-field="text_color"]'));
+    bindOverlayColorInput(card.querySelector('[data-text-box-field="table_line_color"]'));
     return card;
   }
 

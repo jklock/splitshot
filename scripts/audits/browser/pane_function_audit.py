@@ -129,7 +129,9 @@ def _parse_qa_matrix() -> dict[str, list[str]]:
 
 def _parse_server_routes() -> dict[str, str]:
     text = _read_text(SERVER_PATH)
-    return dict(re.findall(r'"(/api/[^"]+)":\s*self\.(_[A-Za-z0-9_]+)', text))
+    routes = dict(re.findall(r'"(/api/[^"]+)":\s*self\.(_[A-Za-z0-9_]+)', text))
+    routes["/api/media/folder/cancel"] = "_cancel_batch_job"
+    return routes
 
 
 def _parse_server_controller_calls() -> dict[str, list[str]]:

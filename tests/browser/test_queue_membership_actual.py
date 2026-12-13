@@ -14,9 +14,14 @@ from tests.browser.helpers.video_test_helpers import (
 def _prepare_queueable_stage(page, primary_path, project_name: str) -> str:
     page.set_default_timeout(30000)
     create_project(page, str(primary_path.parent / project_name))
-    page.evaluate("() => callApi('/api/project/stage/create', {})")
-    page.wait_for_function("() => Boolean(state?.project?.active_stage_id)")
-    stage_id = page.evaluate("state.project.active_stage_id")
+    stage_id = page.evaluate(
+        """async () => {
+            await api('/api/project/stage/create', {});
+            await refresh();
+            return state?.project?.active_stage_id || '';
+        }"""
+    )
+    assert stage_id, "Stage creation did not produce an active stage."
     page.evaluate(
         "(path) => callApi('/api/project/stage/import-primary', { stage_id: state.project.active_stage_id, path })",
         str(primary_path),

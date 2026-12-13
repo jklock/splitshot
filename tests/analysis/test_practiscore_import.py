@@ -7,6 +7,7 @@ import pytest
 
 from splitshot.scoring.practiscore import (
     describe_practiscore_file,
+    import_practiscore_competitor_stages,
     import_practiscore_stage,
     infer_practiscore_context,
 )
@@ -140,6 +141,37 @@ def test_import_idpa_stage_time_is_authoritative_final_time() -> None:
     assert result.imported_stage.aggregate_points == 1.0
     assert result.penalty_counts == {}
     assert result.imported_stage.score_counts == {"Points Down": 1.0}
+
+
+def test_batch_import_skips_official_stages_without_competitor_time(tmp_path: Path) -> None:
+    source_path = EXAMPLES_DIR / "IDPA" / "IDPA.csv"
+    with source_path.open(newline="", encoding="utf-8-sig") as source:
+        reader = csv.DictReader(source)
+        fieldnames = list(reader.fieldnames or [])
+        rows = list(reader)
+
+    competitor = next(row for row in rows if row["First Name"] == "John" and row["Last Name"] == "Klockenkemper")
+    competitor["Stage 4 Time"] = ""
+    partial_path = tmp_path / "partial-footage.csv"
+    with partial_path.open("w", newline="", encoding="utf-8") as partial:
+        writer = csv.DictWriter(partial, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    with pytest.raises(ValueError, match="Stage 4 Time is missing"):
+        import_practiscore_competitor_stages(
+            partial_path, "idpa", "John Klockenkemper", competitor_place=4
+        )
+
+    imports = import_practiscore_competitor_stages(
+        partial_path,
+        "idpa",
+        "John Klockenkemper",
+        competitor_place=4,
+        allow_missing_stage_times=True,
+    )
+
+    assert [item.imported_stage.stage_number for item in imports] == [1, 2, 3]
 
 
 def test_idpa_stage_comparison_includes_every_spreadsheet_penalty_type(tmp_path: Path) -> None:

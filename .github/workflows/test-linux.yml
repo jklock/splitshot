@@ -10,7 +10,7 @@ on:
 jobs:
   linux-tests:
     name: linux-tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       QT_QPA_PLATFORM: offscreen
       PIP_DISABLE_PIP_VERSION_CHECK: "1"

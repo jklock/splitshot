@@ -218,7 +218,9 @@ def test_settings_import_current_and_reset_defaults_round_trip_visible_project_d
                 assert page.locator("#settings-merge-layout").input_value() == "pip"
                 assert page.locator("#settings-export-quality").input_value() == "low"
 
-                page.locator("#settings-reset-defaults").click(force=True)
+                reset_defaults = page.locator("#settings-reset-defaults")
+                reset_defaults.scroll_into_view_if_needed()
+                reset_defaults.click()
                 page.wait_for_function(
                     """() => state?.settings?.merge_layout === 'side_by_side' && state?.settings?.export_quality === 'high'"""
                 )

@@ -2,7 +2,7 @@
 
 <!-- Documentation reviewed: 2026-08-11 -->
 
-The Media pane is the stage media workspace. It makes one stage active at a time, names that stage, and shows the primary and added media that belong to it.
+The Media pane is the stage media workspace. It makes one stage active at a time, names that stage, and shows the primary and added media that belong to it. With a PractiScore source and competitor selected, **Import Stage Folder** creates one independent stage for every supported direct-child video, analyzes them, and assigns each one to the best matching official stage.
 
 <img src="../../screenshots/MediaPane.png" alt="Media pane showing the active stage, project-managed primary video, added media, and stage controls" width="960">
 
@@ -30,6 +30,7 @@ The Media pane is the stage media workspace. It makes one stage active at a time
 | `Set Primary` | Promotes an added file into the primary slot. |
 | `Remove` | Removes that file from the stage. |
 | `Add Media` | Opens in project `Input/` and adds project-managed media to the active stage. |
+| `Import Stage Folder` | Selects a folder of videos, assigns every imported video to an official PractiScore stage, queues the created stages, and selects the first successful stage as Global Settings Primary. |
 | `Add Stage` | Creates another stage and makes it active. |
 | `Global Settings Primary` checkbox | Uses this stage's Compose, Overlay, Review, marker-template, and Export presentation settings for other queued stages without replacing stage media, timing, or scoring data. Clearing it removes the designation without rewriting stages. |
 | `Ignore Global Settings` checkbox | Excludes this stage from global presentation inheritance and restores project/application defaults. Clearing it resumes the current global source when one exists. |
@@ -44,6 +45,14 @@ The Media pane is the stage media workspace. It makes one stage active at a time
 6. Set the primary designation on the file row you want.
 7. Remove any files that do not belong.
 8. Leave that stage selected so Compose, Trim, Score, Splits, Markers, Overlay, Review, Export, and Queue all use it.
+
+### Batch Stage Folder Workflow
+
+1. Import the PractiScore source and select the competitor in Project.
+2. In Media, choose **Import Stage Folder** and select the folder. Only supported videos directly inside that folder are included; they are sorted deterministically.
+3. Review the assignments. Every imported video has an assignment. Official stages without a video are shown as **Missing video**; a repeated assignment is reported for review rather than discarding a video.
+4. Correct an assignment when necessary. Manual corrections are retained when the project is saved and reopened.
+5. Edit presentation settings on the first imported stage, then use Queue to export the queued stages with those presentation settings while preserving each stage's own media, ShotML, and score data.
 9. Repeat for every stage in the project.
 10. Move to [compose.md](compose.md) to configure the active stage composition.
 
